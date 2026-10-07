@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.7.0
+// @version      3.7.1
 // @description  Automatically manages Zulip status based on active WebRTC meetings and custom status presets.
 //
 // @match        *://*/*
@@ -53,9 +53,9 @@
             label: '📵 DND'
         },
         {
-            text: 'Hyperfokus',
+            text: 'Fokusiert',
             emojiName: 'brain',
-            label: '🧠 Hyperfokus'
+            label: '🧠 Fokusiert'
         },
         {
             text: 'Telefon',
@@ -545,35 +545,69 @@
     // ============================================================
 
     async function backupCurrentCustomStatus() {
+        const meetingIsActive =
+            GM_getValue(
+                STORAGE.MEETING_STATUS_ACTIVE,
+                false
+            );
+
+        /*
+         * During an active meeting, a temporary custom status
+         * always restores back to the meeting status.
+         */
+        if (meetingIsActive) {
+            const meetingStatus = {
+                status_text:
+                    getMeetingStatusText(),
+
+                emoji_name:
+                    getMeetingStatusEmoji(),
+
+                emoji_code:
+                    '',
+
+                reaction_type:
+                    ''
+            };
+
+            GM_setValue(
+                STORAGE.CUSTOM_PREVIOUS_STATUS,
+                meetingStatus
+            );
+
+            log(
+                'Meeting-Status als Restore-Ziel für Custom Status gespeichert.'
+            );
+
+            return;
+        }
+
+
         const existing =
             GM_getValue(
                 STORAGE.CUSTOM_PREVIOUS_STATUS,
                 null
             );
 
+
         /*
-         * Save the original status only once.
-         *
-         * Example:
-         *
-         * Homeoffice
-         *   -> DND
-         *   -> Hyperfokus
-         *   -> Telefon
-         *
-         * Restore should still return to Homeoffice.
+         * Outside a meeting, preserve the original status across
+         * multiple custom status changes.
          */
         if (existing !== null) {
             return;
         }
 
+
         const current =
             await getCurrentZulipStatus();
+
 
         GM_setValue(
             STORAGE.CUSTOM_PREVIOUS_STATUS,
             current
         );
+
 
         log(
             'Status vor Custom Status gesichert:',
@@ -636,10 +670,6 @@
             );
 
 
-            /*
-             * "Status löschen" is a deliberate new state.
-             * Therefore the previous custom backup is discarded.
-             */
             GM_deleteValue(
                 STORAGE.CUSTOM_PREVIOUS_STATUS
             );
@@ -1099,6 +1129,12 @@
                 null
             );
 
+        const meetingIsActive =
+            GM_getValue(
+                STORAGE.MEETING_STATUS_ACTIVE,
+                false
+            );
+
 
         alert(
             'WebRTC -> Zulip Konfiguration\n\n' +
@@ -1128,6 +1164,13 @@
 
             '\n\nMeeting-Emoji:\n' +
             getMeetingStatusEmoji() +
+
+            '\n\nMeeting aktiv:\n' +
+            (
+                meetingIsActive
+                    ? 'JA'
+                    : 'NEIN'
+            ) +
 
             '\n\nMeeting-Backup:\n' +
             (
@@ -1181,6 +1224,63 @@
 
     async function manualRestore() {
         try {
+            const meetingIsActive =
+                GM_getValue(
+                    STORAGE.MEETING_STATUS_ACTIVE,
+                    false
+                );
+
+
+            /*
+             * Highest priority:
+             * while the meeting is active, restore always means
+             * return to the meeting status.
+             */
+            if (meetingIsActive) {
+                await updateZulipStatus(
+                    getMeetingStatusText(),
+                    getMeetingStatusEmoji()
+                );
+
+
+                GM_deleteValue(
+                    STORAGE.CUSTOM_PREVIOUS_STATUS
+                );
+
+                GM_deleteValue(
+                    STORAGE.CUSTOM_STATUS_ACTIVE
+                );
+
+
+                log(
+                    'Meeting ist weiterhin aktiv -> Meeting-Status wiederhergestellt.'
+                );
+
+                return;
+            }
+
+
+            /*
+             * Outside a meeting, restore a temporary custom status
+             * first.
+             */
+            const customBackup =
+                GM_getValue(
+                    STORAGE.CUSTOM_PREVIOUS_STATUS,
+                    null
+                );
+
+
+            if (customBackup !== null) {
+                await restorePreviousCustomStatus();
+
+                return;
+            }
+
+
+            /*
+             * Finally recover an orphaned meeting backup.
+             */
             const meetingBackup =
                 GM_getValue(
                     STORAGE.PREVIOUS_STATUS,
@@ -1192,20 +1292,6 @@
                 await restorePreviousStatus({
                     force: true
                 });
-
-                return;
-            }
-
-
-            const customBackup =
-                GM_getValue(
-                    STORAGE.CUSTOM_PREVIOUS_STATUS,
-                    null
-                );
-
-
-            if (customBackup !== null) {
-                await restorePreviousCustomStatus();
 
                 return;
             }
@@ -1263,16 +1349,6 @@
     // MENU
     // ============================================================
 
-    /*
-     * Status presets first.
-     *
-     * Order:
-     *   1. High interruption protection
-     *   2. Focus / occupied
-     *   3. Away
-     *   4. End of day
-     */
-
     for (const status of CUSTOM_STATUSES) {
         GM_registerMenuCommand(
             status.label,
@@ -1293,34 +1369,35 @@
     );
 
 
-    // ------------------------------------------------------------
-    // Configuration / administration
-    // ------------------------------------------------------------
-
     GM_registerMenuCommand(
         '⚙ Zulip konfigurieren',
         configureZulip
     );
+
 
     GM_registerMenuCommand(
         '🌐 Meeting-Domains konfigurieren',
         configureMeetingHosts
     );
 
+
     GM_registerMenuCommand(
         '📝 Meeting-Status konfigurieren',
         configureMeetingStatus
     );
+
 
     GM_registerMenuCommand(
         '🔎 Konfiguration anzeigen',
         showConfiguration
     );
 
+
     GM_registerMenuCommand(
         '🧪 Zulip-Verbindung testen',
         testZulipStatus
     );
+
 
     GM_registerMenuCommand(
         '🗑 Konfiguration löschen',
@@ -1547,7 +1624,58 @@
 
 
         try {
+            const customIsActive =
+                GM_getValue(
+                    STORAGE.CUSTOM_STATUS_ACTIVE,
+                    false
+                );
+
+
+            /*
+             * Custom status currently sits on top of the meeting.
+             *
+             * Keep the custom status, but change its restore target
+             * from Meeting -> pre-meeting status.
+             */
+            if (customIsActive) {
+                const preMeetingStatus =
+                    GM_getValue(
+                        STORAGE.PREVIOUS_STATUS,
+                        null
+                    );
+
+
+                if (preMeetingStatus !== null) {
+                    GM_setValue(
+                        STORAGE.CUSTOM_PREVIOUS_STATUS,
+                        preMeetingStatus
+                    );
+                }
+
+
+                GM_deleteValue(
+                    STORAGE.PREVIOUS_STATUS
+                );
+
+                GM_deleteValue(
+                    STORAGE.MEETING_STATUS_ACTIVE
+                );
+
+
+                log(
+                    'Custom Status bleibt aktiv; Restore-Ziel auf Status vor Meeting umgestellt.'
+                );
+
+                return;
+            }
+
+
+            /*
+             * Normal case:
+             * no custom status on top -> restore pre-meeting status.
+             */
             await restorePreviousStatus();
+
 
         } catch (err) {
             error(
