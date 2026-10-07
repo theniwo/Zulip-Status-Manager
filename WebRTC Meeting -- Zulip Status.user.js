@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.8.1
-// @description  Automatically manages Zulip status based on WebRTC meetings and custom status presets, with optional DND coupling.
+// @version      3.8.3
+// @description  Automatically manages Zulip status based on WebRTC audio meetings and custom status presets, with optional DND coupling.
 //
 // @match        *://*/*
 // @run-at       document-start
@@ -68,10 +68,12 @@
             label: '📵 DND'
         },
         {
+            // Keep the old ID for compatibility with stored
+            // DND coupling configuration.
             id: 'hyperfocus',
             text: 'Fokussiert',
             emojiName: 'brain',
-            label: '🧠 Hyperfokus'
+            label: '🧠 Fokussiert'
         },
         {
             id: 'phone',
@@ -361,16 +363,6 @@
 
         return getDndLinkedStatuses()
             .includes(status.id);
-    }
-
-
-    function getCustomStatusById(id) {
-        return (
-            CUSTOM_STATUSES.find(
-                status =>
-                    status.id === id
-            ) || null
-        );
     }
 
 
@@ -1885,8 +1877,6 @@
 
             /*
              * Active meeting always wins.
-             *
-             * Custom status -> restore -> meeting status
              */
             if (meetingIsActive) {
                 await updateZulipStatus(
@@ -1922,10 +1912,6 @@
             }
 
 
-            /*
-             * No active meeting:
-             * restore custom layer first.
-             */
             const customBackup =
                 GM_getValue(
                     STORAGE.CUSTOM_PREVIOUS_STATUS,
@@ -1940,9 +1926,6 @@
             }
 
 
-            /*
-             * Recover orphaned meeting backup.
-             */
             const meetingBackup =
                 GM_getValue(
                     STORAGE.PREVIOUS_STATUS,
@@ -2187,7 +2170,7 @@
         0;
 
 
-    let lastMediaActivityAt =
+    let lastAudioActivityAt =
         0;
 
 
@@ -2232,7 +2215,7 @@
 
 
             /*
-             * Meeting status itself is currently not linked to DND.
+             * Meeting itself currently does not trigger DND.
              */
             await disableDnd();
 
@@ -2318,12 +2301,10 @@
 
 
             /*
-             * A custom status currently sits on top of the meeting.
+             * Custom status currently sits on top of the meeting.
              *
-             * Keep it active.
-             *
-             * Change its restore target from:
-             * Meeting -> pre-meeting status.
+             * Keep it active, but change its restore target from
+             * meeting status to pre-meeting status.
              */
             if (customIsActive) {
                 const preMeetingStatus =
@@ -2380,7 +2361,7 @@
 
 
     // ============================================================
-    // WEBRTC STATS
+    // WEBRTC AUDIO STATS
     // ============================================================
 
     async function inspectStats(info) {
@@ -2416,7 +2397,7 @@
         }
 
 
-        let trafficDetected =
+        let audioTrafficDetected =
             false;
 
 
@@ -2447,6 +2428,17 @@
                     report.kind ||
                     report.mediaType ||
                     'unknown';
+
+
+                /*
+                 * Only audio traffic counts as meeting activity.
+                 *
+                 * BBB may keep video or screen-sharing WebRTC
+                 * streams alive after leaving the audio conference.
+                 */
+                if (kind !== 'audio') {
+                    return;
+                }
 
 
                 const key =
@@ -2489,11 +2481,11 @@
                     currentBytes >
                         previousBytes
                 ) {
-                    trafficDetected =
+                    audioTrafficDetected =
                         true;
 
 
-                    lastMediaActivityAt =
+                    lastAudioActivityAt =
                         Date.now();
                 }
             }
@@ -2505,23 +2497,23 @@
 
 
         if (
-            trafficDetected !==
+            audioTrafficDetected !==
             info.mediaActive
         ) {
             info.mediaActive =
-                trafficDetected;
+                audioTrafficDetected;
 
 
             log(
                 `Peer #${info.id}:`,
-                trafficDetected
-                    ? 'MEDIA AKTIV'
-                    : 'kein neuer RTP-Traffic'
+                audioTrafficDetected
+                    ? 'AUDIO AKTIV'
+                    : 'kein neuer Audio-RTP-Traffic'
             );
         }
 
 
-        if (trafficDetected) {
+        if (audioTrafficDetected) {
             activePollCounter++;
 
 
@@ -2540,7 +2532,7 @@
 
 
     // ============================================================
-    // WATCHDOG
+    // AUDIO WATCHDOG
     // ============================================================
 
     setInterval(
@@ -2548,7 +2540,7 @@
 
             if (
                 !meetingActive ||
-                !lastMediaActivityAt
+                !lastAudioActivityAt
             ) {
                 return;
             }
@@ -2556,7 +2548,7 @@
 
             const inactiveFor =
                 Date.now() -
-                lastMediaActivityAt;
+                lastAudioActivityAt;
 
 
             if (
@@ -2564,7 +2556,7 @@
                 POLL_INTERVAL_MS
             ) {
                 log(
-                    'RTP inaktiv seit:',
+                    'Audio-RTP inaktiv seit:',
                     `${Math.round(
                         inactiveFor / 1000
                     )}s`
@@ -2579,7 +2571,7 @@
                 meetingEnded(
                     `seit ${Math.round(
                         inactiveFor / 1000
-                    )} Sekunden kein RTP-Traffic`
+                    )} Sekunden kein Audio-RTP-Traffic`
                 );
             }
         },
@@ -2797,7 +2789,7 @@
 
 
         log(
-            'WebRTC-Überwachung aktiviert.'
+            'WebRTC-Audio-Überwachung aktiviert.'
         );
 
     } catch (err) {
