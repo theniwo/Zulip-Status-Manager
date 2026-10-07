@@ -1,11 +1,15 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.5.0
+// @version      3.5.1
 // @description  Automatically sets a Zulip status while an active WebRTC meeting is detected and restores the previous status afterwards.
 //
-// @match        https://*/*
+// Run on all normal web pages so the Tampermonkey menu is always available.
+// WebRTC monitoring itself is only enabled on configured meeting hosts.
+//
+// @match        *://*/*
 // @run-at       document-start
+// @noframes
 //
 // @grant        unsafeWindow
 // @grant        GM_setValue
@@ -307,7 +311,7 @@
                                     response.responseText
                                 );
                         } catch (e) {
-                            // response may not contain JSON
+                            // Response may not contain JSON.
                         }
 
                         resolve({
@@ -1066,6 +1070,12 @@
 
     // ============================================================
     // MENU
+    //
+    // IMPORTANT:
+    // This is intentionally registered BEFORE checking whether the
+    // current page is a meeting host.
+    //
+    // Therefore the menu is available on every normal web page.
     // ============================================================
 
     GM_registerMenuCommand(
@@ -1145,7 +1155,21 @@
     }
 
 
+    // ============================================================
+    // IMPORTANT:
+    //
+    // From this point onward only the WebRTC meeting detection
+    // depends on the configured meeting host.
+    //
+    // Menu commands above remain available everywhere.
+    // ============================================================
+
     if (!currentPageIsMeetingHost()) {
+        log(
+            'Kein Meeting-Host - WebRTC-Erkennung deaktiviert:',
+            location.hostname
+        );
+
         return;
     }
 
@@ -1704,7 +1728,7 @@
 
 
     // ============================================================
-    // ACTIVATE
+    // ACTIVATE WEBRTC MONITORING
     // ============================================================
 
     try {
