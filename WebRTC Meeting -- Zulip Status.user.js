@@ -1,11 +1,8 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.5.1
-// @description  Automatically sets a Zulip status while an active WebRTC meeting is detected and restores the previous status afterwards.
-//
-// Run on all normal web pages so the Tampermonkey menu is always available.
-// WebRTC monitoring itself is only enabled on configured meeting hosts.
+// @version      3.6.1
+// @description  Automatically manages Zulip status based on active WebRTC meetings and custom status presets.
 //
 // @match        *://*/*
 // @run-at       document-start
@@ -46,24 +43,29 @@
 
     const CUSTOM_STATUSES = [
         {
-            text: 'Mittagspause',
-            emojiName: 'plate_with_cutlery',
-            label: '🍽️ Mittagspause'
-        },
-        {
             text: 'AFK',
             emojiName: 'walking',
             label: '🚶 AFK'
         },
         {
+            text: 'DND',
+            emojiName: 'no_phones',
+            label: '📵 DND'
+        },
+        {
             text: 'Telefon',
-            emojiName: 'telephone_receiver',
+            emojiName: 'home_phone',
             label: '📞 Telefon'
+        },
+        {
+            text: 'Mittagspause',
+            emojiName: 'fork_and_knife_with_plate',
+            label: '🍽️ Mittagspause'
         },
         {
             text: 'Fokuszeit',
             emojiName: 'brain',
-            label: '🧠 Fokuszeit'
+            label: '🧠 Hyperfokus'
         },
         {
             text: 'Ich drehe gerade durch',
@@ -72,7 +74,7 @@
         },
         {
             text: 'Feierabend',
-            emojiName: 'no_entry_sign',
+            emojiName: 'no_entry',
             label: '🚫 Feierabend'
         }
     ];
@@ -92,7 +94,10 @@
         MEETING_STATUS_EMOJI: 'meeting_status_emoji',
 
         PREVIOUS_STATUS: 'previous_zulip_status',
-        MEETING_STATUS_ACTIVE: 'meeting_status_active'
+        MEETING_STATUS_ACTIVE: 'meeting_status_active',
+
+        CUSTOM_PREVIOUS_STATUS: 'custom_previous_zulip_status',
+        CUSTOM_STATUS_ACTIVE: 'custom_status_active'
     };
 
 
@@ -254,7 +259,8 @@
         data = null
     }) {
         return new Promise((resolve, reject) => {
-            const config = getZulipConfig();
+            const config =
+                getZulipConfig();
 
             if (
                 !config.url ||
@@ -311,13 +317,17 @@
                                     response.responseText
                                 );
                         } catch (e) {
-                            // Response may not contain JSON.
+                            // response may not contain JSON
                         }
 
                         resolve({
-                            status: response.status,
+                            status:
+                                response.status,
+
                             json,
-                            raw: response.responseText
+
+                            raw:
+                                response.responseText
                         });
 
                         return;
@@ -355,7 +365,8 @@
     // OWN USER ID
     // ============================================================
 
-    let cachedOwnUserId = null;
+    let cachedOwnUserId =
+        null;
 
 
     async function getOwnUserId() {
@@ -396,6 +407,7 @@
         const result =
             await zulipRequest({
                 method: 'GET',
+
                 path:
                     `/api/v1/users/${userId}/status`
             });
@@ -466,6 +478,7 @@
 
         await zulipRequest({
             method: 'POST',
+
             path:
                 '/api/v1/users/me/status',
 
@@ -476,6 +489,147 @@
         log(
             'Zulip-Status erfolgreich aktualisiert.'
         );
+    }
+
+
+    // ============================================================
+    // CLEAR STATUS COMPLETELY
+    // ============================================================
+
+    async function clearZulipStatus() {
+        const parameters =
+            new URLSearchParams();
+
+        parameters.set(
+            'status_text',
+            ''
+        );
+
+        parameters.set(
+            'emoji_name',
+            ''
+        );
+
+        parameters.set(
+            'emoji_code',
+            ''
+        );
+
+        parameters.set(
+            'reaction_type',
+            ''
+        );
+
+        log(
+            'Lösche Zulip-Status vollständig.'
+        );
+
+        await zulipRequest({
+            method: 'POST',
+
+            path:
+                '/api/v1/users/me/status',
+
+            data:
+                parameters.toString()
+        });
+
+        log(
+            'Zulip-Status vollständig gelöscht.'
+        );
+    }
+
+
+    // ============================================================
+    // CUSTOM STATUS BACKUP
+    // ============================================================
+
+    async function backupCurrentCustomStatus() {
+        const existing =
+            GM_getValue(
+                STORAGE.CUSTOM_PREVIOUS_STATUS,
+                null
+            );
+
+        /*
+         * Keep the original status.
+         *
+         * AFK -> DND -> Telefon should still restore
+         * the status that existed before AFK.
+         */
+        if (existing !== null) {
+            return;
+        }
+
+        const current =
+            await getCurrentZulipStatus();
+
+        GM_setValue(
+            STORAGE.CUSTOM_PREVIOUS_STATUS,
+            current
+        );
+
+        log(
+            'Status vor Custom Status gesichert:',
+            current.status_text || '(leer)'
+        );
+    }
+
+
+    async function restorePreviousCustomStatus() {
+        const previous =
+            GM_getValue(
+                STORAGE.CUSTOM_PREVIOUS_STATUS,
+                null
+            );
+
+        if (previous === null) {
+            log(
+                'Kein vorheriger Custom-Status gespeichert.'
+            );
+
+            return false;
+        }
+
+
+        log(
+            'Stelle Status vor Custom Status wieder her:',
+            previous.status_text || '(leer)'
+        );
+
+
+        if (
+            !previous.status_text &&
+            !previous.emoji_name &&
+            !previous.emoji_code &&
+            !previous.reaction_type
+        ) {
+            await clearZulipStatus();
+
+        } else {
+            await updateZulipStatus(
+                previous.status_text || '',
+                previous.emoji_name || '',
+                previous.emoji_code || '',
+                previous.reaction_type || ''
+            );
+        }
+
+
+        GM_deleteValue(
+            STORAGE.CUSTOM_PREVIOUS_STATUS
+        );
+
+        GM_deleteValue(
+            STORAGE.CUSTOM_STATUS_ACTIVE
+        );
+
+
+        log(
+            'Status vor Custom Status wiederhergestellt.'
+        );
+
+        return true;
     }
 
 
@@ -518,13 +672,18 @@
 
         if (choice === 0) {
             try {
-                await updateZulipStatus(
-                    '',
-                    ''
+                await clearZulipStatus();
+
+                GM_deleteValue(
+                    STORAGE.CUSTOM_STATUS_ACTIVE
                 );
 
-                log(
-                    'Custom Status gelöscht.'
+                /*
+                 * A manually cleared status is a deliberate
+                 * new state. Discard custom backup as well.
+                 */
+                GM_deleteValue(
+                    STORAGE.CUSTOM_PREVIOUS_STATUS
                 );
 
             } catch (err) {
@@ -561,10 +720,20 @@
 
 
         try {
+            await backupCurrentCustomStatus();
+
+
             await updateZulipStatus(
                 selected.text,
                 selected.emojiName
             );
+
+
+            GM_setValue(
+                STORAGE.CUSTOM_STATUS_ACTIVE,
+                true
+            );
+
 
             log(
                 'Custom Status gesetzt:',
@@ -586,7 +755,7 @@
 
 
     // ============================================================
-    // STATUS COMPARISON
+    // MEETING STATUS COMPARISON
     // ============================================================
 
     function isOurMeetingStatus(status) {
@@ -609,7 +778,7 @@
 
 
     // ============================================================
-    // BACKUP STATUS
+    // MEETING BACKUP STATUS
     // ============================================================
 
     async function backupCurrentStatus() {
@@ -636,14 +805,14 @@
         );
 
         log(
-            'Vorherigen Status gesichert:',
+            'Vorherigen Meeting-Status gesichert:',
             current.status_text || '(leer)'
         );
     }
 
 
     // ============================================================
-    // RESTORE STATUS
+    // RESTORE MEETING STATUS
     // ============================================================
 
     async function restorePreviousStatus({
@@ -657,14 +826,14 @@
 
         if (previous === null) {
             log(
-                'Kein vorheriger Status gespeichert.'
+                'Kein vorheriger Meeting-Status gespeichert.'
             );
 
             GM_deleteValue(
                 STORAGE.MEETING_STATUS_ACTIVE
             );
 
-            return;
+            return false;
         }
 
 
@@ -678,7 +847,7 @@
                 );
 
                 log(
-                    'Vorheriger Status wird nicht überschrieben.'
+                    'Vorheriger Meeting-Status wird nicht überschrieben.'
                 );
 
                 GM_deleteValue(
@@ -689,23 +858,33 @@
                     STORAGE.MEETING_STATUS_ACTIVE
                 );
 
-                return;
+                return false;
             }
         }
 
 
         log(
-            'Stelle vorherigen Zulip-Status wieder her:',
+            'Stelle vorherigen Meeting-Status wieder her:',
             previous.status_text || '(leer)'
         );
 
 
-        await updateZulipStatus(
-            previous.status_text || '',
-            previous.emoji_name || '',
-            previous.emoji_code || '',
-            previous.reaction_type || ''
-        );
+        if (
+            !previous.status_text &&
+            !previous.emoji_name &&
+            !previous.emoji_code &&
+            !previous.reaction_type
+        ) {
+            await clearZulipStatus();
+
+        } else {
+            await updateZulipStatus(
+                previous.status_text || '',
+                previous.emoji_name || '',
+                previous.emoji_code || '',
+                previous.reaction_type || ''
+            );
+        }
 
 
         GM_deleteValue(
@@ -718,8 +897,10 @@
 
 
         log(
-            'Vorheriger Zulip-Status wiederhergestellt.'
+            'Vorheriger Meeting-Status wiederhergestellt.'
         );
+
+        return true;
     }
 
 
@@ -807,7 +988,7 @@
             null;
 
 
-        alert(
+        log(
             'Zulip-Konfiguration gespeichert.'
         );
     }
@@ -852,10 +1033,9 @@
         );
 
 
-        alert(
-            'Meeting-Hosts gespeichert:\n\n' +
-            hosts.join('\n') +
-            '\n\nMeeting-Seite neu laden.'
+        log(
+            'Meeting-Hosts gespeichert:',
+            hosts
         );
     }
 
@@ -918,8 +1098,10 @@
         );
 
 
-        alert(
-            'Meeting-Status gespeichert.'
+        log(
+            'Meeting-Status gespeichert:',
+            text,
+            emoji
         );
     }
 
@@ -935,9 +1117,15 @@
         const hosts =
             getMeetingHosts();
 
-        const previous =
+        const meetingPrevious =
             GM_getValue(
                 STORAGE.PREVIOUS_STATUS,
+                null
+            );
+
+        const customPrevious =
+            GM_getValue(
+                STORAGE.CUSTOM_PREVIOUS_STATUS,
                 null
             );
 
@@ -971,9 +1159,16 @@
             '\n\nMeeting-Emoji:\n' +
             getMeetingStatusEmoji() +
 
-            '\n\nStatus-Backup:\n' +
+            '\n\nMeeting-Backup:\n' +
             (
-                previous !== null
+                meetingPrevious !== null
+                    ? 'vorhanden'
+                    : 'keines'
+            ) +
+
+            '\n\nCustom-Status-Backup:\n' +
+            (
+                customPrevious !== null
                     ? 'vorhanden'
                     : 'keines'
             )
@@ -992,8 +1187,8 @@
                 getMeetingStatusEmoji()
             );
 
-            alert(
-                'Teststatus erfolgreich gesetzt.'
+            log(
+                'Zulip-Test erfolgreich.'
             );
 
         } catch (err) {
@@ -1016,12 +1211,38 @@
 
     async function manualRestore() {
         try {
-            await restorePreviousStatus({
-                force: true
-            });
+            const meetingBackup =
+                GM_getValue(
+                    STORAGE.PREVIOUS_STATUS,
+                    null
+                );
 
-            alert(
-                'Gespeicherter Status wurde wiederhergestellt.'
+
+            if (meetingBackup !== null) {
+                await restorePreviousStatus({
+                    force: true
+                });
+
+                return;
+            }
+
+
+            const customBackup =
+                GM_getValue(
+                    STORAGE.CUSTOM_PREVIOUS_STATUS,
+                    null
+                );
+
+
+            if (customBackup !== null) {
+                await restorePreviousCustomStatus();
+
+                return;
+            }
+
+
+            log(
+                'Kein gespeicherter Status zum Wiederherstellen vorhanden.'
             );
 
         } catch (err) {
@@ -1062,7 +1283,7 @@
             null;
 
 
-        alert(
+        log(
             'Konfiguration gelöscht.'
         );
     }
@@ -1070,17 +1291,16 @@
 
     // ============================================================
     // MENU
-    //
-    // IMPORTANT:
-    // This is intentionally registered BEFORE checking whether the
-    // current page is a meeting host.
-    //
-    // Therefore the menu is available on every normal web page.
     // ============================================================
 
     GM_registerMenuCommand(
         '🎛 Custom Status setzen',
         showCustomStatusMenu
+    );
+
+    GM_registerMenuCommand(
+        '↩ Vorherigen Status wiederherstellen',
+        manualRestore
     );
 
     GM_registerMenuCommand(
@@ -1106,11 +1326,6 @@
     GM_registerMenuCommand(
         '🧪 Zulip-Verbindung testen',
         testZulipStatus
-    );
-
-    GM_registerMenuCommand(
-        '↩ Vorherigen Status wiederherstellen',
-        manualRestore
     );
 
     GM_registerMenuCommand(
@@ -1156,12 +1371,8 @@
 
 
     // ============================================================
-    // IMPORTANT:
-    //
-    // From this point onward only the WebRTC meeting detection
-    // depends on the configured meeting host.
-    //
-    // Menu commands above remain available everywhere.
+    // ONLY WEBRTC MONITORING STOPS HERE
+    // MENU ABOVE REMAINS AVAILABLE EVERYWHERE
     // ============================================================
 
     if (!currentPageIsMeetingHost()) {
@@ -1286,6 +1497,11 @@
                 err
             );
 
+            alert(
+                'Meeting-Status konnte nicht gesetzt werden:\n\n' +
+                err.message
+            );
+
         } finally {
             meetingTransitionRunning =
                 false;
@@ -1343,6 +1559,11 @@
             error(
                 'Vorheriger Status konnte nicht wiederhergestellt werden:',
                 err
+            );
+
+            alert(
+                'Vorheriger Status konnte nicht wiederhergestellt werden:\n\n' +
+                err.message
             );
 
         } finally {
@@ -1728,7 +1949,7 @@
 
 
     // ============================================================
-    // ACTIVATE WEBRTC MONITORING
+    // ACTIVATE
     // ============================================================
 
     try {
@@ -1752,6 +1973,11 @@
         error(
             'RTCPeerConnection konnte nicht überschrieben werden:',
             err
+        );
+
+        alert(
+            'WebRTC-Überwachung konnte nicht aktiviert werden:\n\n' +
+            err.message
         );
     }
 
