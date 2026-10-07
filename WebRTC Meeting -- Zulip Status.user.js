@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.8.3
+// @version      3.9.0
 // @description  Automatically manages Zulip status based on WebRTC audio meetings and custom status presets, with optional DND coupling.
 //
 // @match        *://*/*
@@ -68,8 +68,7 @@
             label: '📵 DND'
         },
         {
-            // Keep the old ID for compatibility with stored
-            // DND coupling configuration.
+            // Keep old ID for compatibility with saved DND coupling.
             id: 'hyperfocus',
             text: 'Fokussiert',
             emojiName: 'brain',
@@ -92,6 +91,12 @@
             text: 'Mittagspause',
             emojiName: 'fork_and_knife_with_plate',
             label: '🍽️ Mittagspause'
+        },
+        {
+            id: '4tw_free',
+            text: '4TW-Frei',
+            emojiName: 'palm_tree',
+            label: '🌴 4TW-Frei'
         },
         {
             id: 'offwork',
@@ -2431,7 +2436,7 @@
 
 
                 /*
-                 * Only audio traffic counts as meeting activity.
+                 * Only audio RTP counts as active meeting traffic.
                  *
                  * BBB may keep video or screen-sharing WebRTC
                  * streams alive after leaving the audio conference.
