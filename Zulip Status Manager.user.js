@@ -1,6 +1,6 @@
 // ==UserScript==
-// @name         WebRTC Meeting -> Zulip Status
-// @namespace    webrtc-zulip-status
+// @name         Zulip Status Manager
+// @namespace    zulip-status-manager
 // @version      3.10.0
 // @description  Automatically manages Zulip status based on WebRTC audio meetings, phone calls and custom status presets, with optional DND coupling.
 //

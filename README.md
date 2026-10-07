@@ -1,6 +1,6 @@
-# WebRTC Meeting → Zulip Status
+# Zulip Status Manager
 
-Automatically set your Zulip status while you are in an active WebRTC meeting.
+Manage Zulip statuses automatically based on meetings, phone calls, custom presets, and local desktop state.
 
 The script runs as a Tampermonkey userscript in Firefox and detects real WebRTC media traffic instead of merely checking whether a meeting page is open.
 
