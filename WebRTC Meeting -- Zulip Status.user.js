@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.6.1
+// @version      3.7.0
 // @description  Automatically manages Zulip status based on active WebRTC meetings and custom status presets.
 //
 // @match        *://*/*
@@ -43,9 +43,9 @@
 
     const CUSTOM_STATUSES = [
         {
-            text: 'AFK',
-            emojiName: 'walking',
-            label: '🚶 AFK'
+            text: 'Ich drehe gerade durch',
+            emojiName: 'donkey',
+            label: '🫏 Ich drehe gerade durch'
         },
         {
             text: 'DND',
@@ -53,24 +53,24 @@
             label: '📵 DND'
         },
         {
+            text: 'Hyperfokus',
+            emojiName: 'brain',
+            label: '🧠 Hyperfokus'
+        },
+        {
             text: 'Telefon',
             emojiName: 'home_phone',
             label: '📞 Telefon'
         },
         {
+            text: 'AFK',
+            emojiName: 'walking',
+            label: '🚶 AFK'
+        },
+        {
             text: 'Mittagspause',
             emojiName: 'fork_and_knife_with_plate',
             label: '🍽️ Mittagspause'
-        },
-        {
-            text: 'Fokuszeit',
-            emojiName: 'brain',
-            label: '🧠 Hyperfokus'
-        },
-        {
-            text: 'Ich drehe gerade durch',
-            emojiName: 'donkey',
-            label: '🫏 Ich drehe gerade durch'
         },
         {
             text: 'Feierabend',
@@ -552,10 +552,16 @@
             );
 
         /*
-         * Keep the original status.
+         * Save the original status only once.
          *
-         * AFK -> DND -> Telefon should still restore
-         * the status that existed before AFK.
+         * Example:
+         *
+         * Homeoffice
+         *   -> DND
+         *   -> Hyperfokus
+         *   -> Telefon
+         *
+         * Restore should still return to Homeoffice.
          */
         if (existing !== null) {
             return;
@@ -575,6 +581,91 @@
         );
     }
 
+
+    // ============================================================
+    // SET CUSTOM STATUS
+    // ============================================================
+
+    async function setCustomStatus(status) {
+        try {
+            await backupCurrentCustomStatus();
+
+
+            await updateZulipStatus(
+                status.text,
+                status.emojiName
+            );
+
+
+            GM_setValue(
+                STORAGE.CUSTOM_STATUS_ACTIVE,
+                true
+            );
+
+
+            log(
+                'Custom Status gesetzt:',
+                status.label
+            );
+
+        } catch (err) {
+            error(
+                'Custom Status konnte nicht gesetzt werden:',
+                err
+            );
+
+            alert(
+                'Custom Status konnte nicht gesetzt werden:\n\n' +
+                err.message
+            );
+        }
+    }
+
+
+    // ============================================================
+    // CLEAR CUSTOM STATUS
+    // ============================================================
+
+    async function clearCustomStatus() {
+        try {
+            await clearZulipStatus();
+
+
+            GM_deleteValue(
+                STORAGE.CUSTOM_STATUS_ACTIVE
+            );
+
+
+            /*
+             * "Status löschen" is a deliberate new state.
+             * Therefore the previous custom backup is discarded.
+             */
+            GM_deleteValue(
+                STORAGE.CUSTOM_PREVIOUS_STATUS
+            );
+
+
+            log(
+                'Custom Status gelöscht.'
+            );
+
+        } catch (err) {
+            error(
+                'Status konnte nicht gelöscht werden:',
+                err
+            );
+
+            alert(
+                'Status konnte nicht gelöscht werden:\n\n' +
+                err.message
+            );
+        }
+    }
+
+
+    // ============================================================
+    // RESTORE CUSTOM STATUS
+    // ============================================================
 
     async function restorePreviousCustomStatus() {
         const previous =
@@ -630,127 +721,6 @@
         );
 
         return true;
-    }
-
-
-    // ============================================================
-    // CUSTOM STATUS MENU
-    // ============================================================
-
-    async function showCustomStatusMenu() {
-        const menuText =
-            'Custom Status wählen:\n\n' +
-
-            CUSTOM_STATUSES
-                .map(
-                    (status, index) =>
-                        `${index + 1}. ${status.label}`
-                )
-                .join('\n') +
-
-            '\n\n0. Status löschen';
-
-
-        const input =
-            prompt(
-                menuText,
-                ''
-            );
-
-
-        if (input === null) {
-            return;
-        }
-
-
-        const choice =
-            Number.parseInt(
-                String(input).trim(),
-                10
-            );
-
-
-        if (choice === 0) {
-            try {
-                await clearZulipStatus();
-
-                GM_deleteValue(
-                    STORAGE.CUSTOM_STATUS_ACTIVE
-                );
-
-                /*
-                 * A manually cleared status is a deliberate
-                 * new state. Discard custom backup as well.
-                 */
-                GM_deleteValue(
-                    STORAGE.CUSTOM_PREVIOUS_STATUS
-                );
-
-            } catch (err) {
-                error(
-                    'Status konnte nicht gelöscht werden:',
-                    err
-                );
-
-                alert(
-                    'Status konnte nicht gelöscht werden:\n\n' +
-                    err.message
-                );
-            }
-
-            return;
-        }
-
-
-        if (
-            !Number.isInteger(choice) ||
-            choice < 1 ||
-            choice > CUSTOM_STATUSES.length
-        ) {
-            alert(
-                'Ungültige Auswahl.'
-            );
-
-            return;
-        }
-
-
-        const selected =
-            CUSTOM_STATUSES[choice - 1];
-
-
-        try {
-            await backupCurrentCustomStatus();
-
-
-            await updateZulipStatus(
-                selected.text,
-                selected.emojiName
-            );
-
-
-            GM_setValue(
-                STORAGE.CUSTOM_STATUS_ACTIVE,
-                true
-            );
-
-
-            log(
-                'Custom Status gesetzt:',
-                selected.label
-            );
-
-        } catch (err) {
-            error(
-                'Custom Status konnte nicht gesetzt werden:',
-                err
-            );
-
-            alert(
-                'Custom Status konnte nicht gesetzt werden:\n\n' +
-                err.message
-            );
-        }
     }
 
 
@@ -1293,15 +1263,39 @@
     // MENU
     // ============================================================
 
+    /*
+     * Status presets first.
+     *
+     * Order:
+     *   1. High interruption protection
+     *   2. Focus / occupied
+     *   3. Away
+     *   4. End of day
+     */
+
+    for (const status of CUSTOM_STATUSES) {
+        GM_registerMenuCommand(
+            status.label,
+            () => setCustomStatus(status)
+        );
+    }
+
+
     GM_registerMenuCommand(
-        '🎛 Custom Status setzen',
-        showCustomStatusMenu
+        '🧹 Status löschen',
+        clearCustomStatus
     );
+
 
     GM_registerMenuCommand(
         '↩ Vorherigen Status wiederherstellen',
         manualRestore
     );
+
+
+    // ------------------------------------------------------------
+    // Configuration / administration
+    // ------------------------------------------------------------
 
     GM_registerMenuCommand(
         '⚙ Zulip konfigurieren',
