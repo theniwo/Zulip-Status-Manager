@@ -26,7 +26,7 @@
     // ============================================================
 
     const SCRIPT_PREFIX =
-        '[WebRTC -> Zulip]';
+         '[Zulip Status Manager]';
 
     const DEFAULT_MEETING_STATUS_TEXT =
         'In einem Meeting';
