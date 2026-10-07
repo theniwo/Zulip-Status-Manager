@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.4.0
+// @version      3.5.0
 // @description  Automatically sets a Zulip status while an active WebRTC meeting is detected and restores the previous status afterwards.
 //
 // @match        https://*/*
@@ -29,17 +29,49 @@
     const DEFAULT_MEETING_STATUS_TEXT = 'In einem Meeting';
     const DEFAULT_MEETING_STATUS_EMOJI = 'calendar';
 
-    // WebRTC stats polling
     const POLL_INTERVAL_MS = 2000;
-
-    // How many traffic polls are required before a meeting starts
     const REQUIRED_ACTIVE_POLLS = 2;
 
-    // End meeting after this amount of time without RTP traffic
     const MEETING_END_GRACE_MS = 8000;
-
-    // Watchdog interval
     const WATCHDOG_INTERVAL_MS = 2000;
+
+
+    // ============================================================
+    // CUSTOM STATUSES
+    // ============================================================
+
+    const CUSTOM_STATUSES = [
+        {
+            text: 'Mittagspause',
+            emojiName: 'plate_with_cutlery',
+            label: '🍽️ Mittagspause'
+        },
+        {
+            text: 'AFK',
+            emojiName: 'walking',
+            label: '🚶 AFK'
+        },
+        {
+            text: 'Telefon',
+            emojiName: 'telephone_receiver',
+            label: '📞 Telefon'
+        },
+        {
+            text: 'Fokuszeit',
+            emojiName: 'brain',
+            label: '🧠 Fokuszeit'
+        },
+        {
+            text: 'Ich drehe gerade durch',
+            emojiName: 'donkey',
+            label: '🫏 Ich drehe gerade durch'
+        },
+        {
+            text: 'Feierabend',
+            emojiName: 'no_entry_sign',
+            label: '🚫 Feierabend'
+        }
+    ];
 
 
     // ============================================================
@@ -275,7 +307,7 @@
                                     response.responseText
                                 );
                         } catch (e) {
-                            // Response does not need to contain JSON.
+                            // response may not contain JSON
                         }
 
                         resolve({
@@ -444,6 +476,112 @@
 
 
     // ============================================================
+    // CUSTOM STATUS MENU
+    // ============================================================
+
+    async function showCustomStatusMenu() {
+        const menuText =
+            'Custom Status wählen:\n\n' +
+
+            CUSTOM_STATUSES
+                .map(
+                    (status, index) =>
+                        `${index + 1}. ${status.label}`
+                )
+                .join('\n') +
+
+            '\n\n0. Status löschen';
+
+
+        const input =
+            prompt(
+                menuText,
+                ''
+            );
+
+
+        if (input === null) {
+            return;
+        }
+
+
+        const choice =
+            Number.parseInt(
+                String(input).trim(),
+                10
+            );
+
+
+        if (choice === 0) {
+            try {
+                await updateZulipStatus(
+                    '',
+                    ''
+                );
+
+                log(
+                    'Custom Status gelöscht.'
+                );
+
+            } catch (err) {
+                error(
+                    'Status konnte nicht gelöscht werden:',
+                    err
+                );
+
+                alert(
+                    'Status konnte nicht gelöscht werden:\n\n' +
+                    err.message
+                );
+            }
+
+            return;
+        }
+
+
+        if (
+            !Number.isInteger(choice) ||
+            choice < 1 ||
+            choice > CUSTOM_STATUSES.length
+        ) {
+            alert(
+                'Ungültige Auswahl.'
+            );
+
+            return;
+        }
+
+
+        const selected =
+            CUSTOM_STATUSES[choice - 1];
+
+
+        try {
+            await updateZulipStatus(
+                selected.text,
+                selected.emojiName
+            );
+
+            log(
+                'Custom Status gesetzt:',
+                selected.label
+            );
+
+        } catch (err) {
+            error(
+                'Custom Status konnte nicht gesetzt werden:',
+                err
+            );
+
+            alert(
+                'Custom Status konnte nicht gesetzt werden:\n\n' +
+                err.message
+            );
+        }
+    }
+
+
+    // ============================================================
     // STATUS COMPARISON
     // ============================================================
 
@@ -530,17 +668,13 @@
             const current =
                 await getCurrentZulipStatus();
 
-            /*
-             * Do not overwrite a manual status change made while
-             * the meeting was active.
-             */
             if (!isOurMeetingStatus(current)) {
                 log(
-                    'Status wurde während des Meetings geändert.'
+                    'Status wurde während des Meetings manuell geändert.'
                 );
 
                 log(
-                    'Vorheriger Status wird NICHT automatisch wiederhergestellt.'
+                    'Vorheriger Status wird nicht überschrieben.'
                 );
 
                 GM_deleteValue(
@@ -723,7 +857,7 @@
 
 
     // ============================================================
-    // CONFIGURE STATUS
+    // CONFIGURE MEETING STATUS
     // ============================================================
 
     function configureMeetingStatus() {
@@ -935,6 +1069,11 @@
     // ============================================================
 
     GM_registerMenuCommand(
+        '🎛 Custom Status setzen',
+        showCustomStatusMenu
+    );
+
+    GM_registerMenuCommand(
         '⚙ Zulip konfigurieren',
         configureZulip
     );
@@ -1059,10 +1198,6 @@
         0;
 
 
-    /*
-     * Timestamp of the most recent RTP traffic observed
-     * on ANY PeerConnection.
-     */
     let lastMediaActivityAt =
         0;
 
@@ -1329,12 +1464,6 @@
             }
 
         } else {
-            /*
-             * Do not end the meeting here.
-             *
-             * One peer can become inactive while another peer
-             * remains active. The global watchdog handles the end.
-             */
             activePollCounter =
                 0;
         }
@@ -1362,10 +1491,6 @@
                 lastMediaActivityAt;
 
 
-            /*
-             * Useful debug output while the meeting appears
-             * to be ending.
-             */
             if (
                 inactiveFor >=
                 POLL_INTERVAL_MS
@@ -1511,12 +1636,6 @@
                     );
 
 
-                    /*
-                     * Don't immediately end the meeting.
-                     * Another PeerConnection may still be active.
-                     *
-                     * The global inactivity watchdog decides that.
-                     */
                     log(
                         `Peer #${info.id} nicht mehr verbunden; Watchdog entscheidet über Meeting-Ende.`
                     );
