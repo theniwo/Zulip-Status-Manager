@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WebRTC Meeting -> Zulip Status
 // @namespace    webrtc-zulip-status
-// @version      3.9.0
+// @version      3.9.1
 // @description  Automatically manages Zulip status based on WebRTC audio meetings and custom status presets, with optional DND coupling.
 //
 // @match        *://*/*
