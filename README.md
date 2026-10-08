@@ -1,5 +1,7 @@
 # Zulip Status Manager
 
+[Deutsch](README.de.md)
+
 A Tampermonkey userscript for managing Zulip status automatically and manually.
 
 It can react to:
