@@ -1,481 +1,346 @@
 # Zulip Status Manager
 
-Manage Zulip statuses automatically based on meetings, phone calls, custom presets, and local desktop state.
+A Tampermonkey userscript for managing Zulip status automatically and manually.
 
-The script runs as a Tampermonkey userscript in Firefox and detects real WebRTC media traffic instead of merely checking whether a meeting page is open.
+It can react to:
 
-When an active meeting is detected, it sets a configurable Zulip status such as:
+- WebRTC meetings
+- phone calls detected through GSConnect / KDE Connect
+- custom status presets
+- GNOME Do Not Disturb
+- nested status changes with automatic restore
 
-`📅 In einem Meeting`
+Example:
 
-When the meeting ends, the script restores the Zulip status that was active before the meeting started.
+```text
+Homeoffice
+    ↓
+In einem Meeting
+    ↓
+Telefon
+    ↓
+In einem Meeting
+    ↓
+Homeoffice
+```
 
-## Features
+The project consists of:
 
-* Detects active WebRTC meetings using `RTCPeerConnection`
-* Checks actual RTP media traffic
-* Does not trigger just because a meeting website is open
-* Supports multiple meeting platforms and domains
-* Automatically sets a Zulip status
-* Saves the previous Zulip status before changing it
-* Restores the previous status when the meeting ends
-* Does not overwrite a status you manually changed during the meeting
-* Configurable status text and emoji
-* Configuration through the Tampermonkey menu
-* No personal or company-specific data stored in the userscript
-* Zulip API key is stored locally in Tampermonkey storage
-* Supports self-hosted Zulip instances
-* Includes debug logging and manual recovery
+```text
+Zulip Status Manager.user.js
+```
+
+and an optional local helper:
+
+```text
+~/.local/lib/zulip-status-manager/helper.py
+```
+
+The helper provides local desktop integration such as GNOME DND and phone-call detection.
 
 ## Requirements
 
-* Firefox
-* Tampermonkey
-* A Zulip account with a personal API key
-* A WebRTC-based meeting platform
+For the userscript:
 
-The script should also work with other browsers supported by Tampermonkey, but it is primarily developed and tested with Firefox.
+- Firefox, Chrome or another Tampermonkey-compatible browser
+- Tampermonkey
+- Zulip account
+- personal Zulip API key
+
+For local integrations:
+
+- Python 3
+- systemd user services
+- GNOME for system-wide DND integration
+- GSConnect / KDE Connect for phone-call detection
+
+GSConnect / KDE Connect is optional. It is only required for features that depend on smartphone events.
+
+The userscript itself handles Zulip status management and WebRTC meeting detection.
 
 ## Installation
 
-1. Install Tampermonkey for Firefox.
-2. Create a new userscript.
-3. Replace the generated content with the script from this repository.
-4. Save the userscript.
-5. Open the Tampermonkey menu and configure the script.
+### Userscript
 
-The userscript runs on HTTPS pages but immediately exits unless the current domain matches one of the configured meeting hosts.
+Install Tampermonkey and import:
 
-## Configuration
+```text
+Zulip Status Manager.user.js
+```
 
-All configuration is stored locally using Tampermonkey's `GM_setValue` storage.
+After installation, open the Tampermonkey menu and configure:
 
-You do not need to edit the source code after installation.
+```text
+⚙ Zulip konfigurieren
+🌐 Meeting-Domains konfigurieren
+📝 Meeting-Status konfigurieren
+```
 
-Open the Tampermonkey menu to access the available commands.
+The Zulip configuration requires:
 
-### Zulip configuration
+```text
+Zulip URL
+Email address
+Personal API key
+```
 
-Select:
-
-`⚙ Zulip konfigurieren`
-
-Enter:
-
-* Zulip URL
-* Zulip account email address
-* Personal Zulip API key
-
-Example Zulip URL:
+Example:
 
 ```text
 https://chat.example.org
 ```
 
-If you enter only:
+Configuration is stored locally in Tampermonkey storage.
+
+## Local helper
+
+The helper is required for:
+
+- GNOME Do Not Disturb
+- GSConnect / KDE Connect phone-call detection
+
+Install it at:
 
 ```text
-chat.example.org
+~/.local/lib/zulip-status-manager/helper.py
 ```
 
-the script automatically adds `https://`.
+Make it executable:
 
-### Meeting domains
+```bash
+chmod +x ~/.local/lib/zulip-status-manager/helper.py
+```
 
-Select:
+Test it manually:
 
-`🌐 Meeting-Domains konfigurieren`
+```bash
+~/.local/lib/zulip-status-manager/helper.py
+```
 
-Enter one hostname per line:
+The helper listens only on:
 
 ```text
-meet.example.org
-pexip.example.org
-video.customer.example
+127.0.0.1:8765
 ```
 
-Comma-separated entries are also supported:
+Check it with:
+
+```bash
+curl -s http://127.0.0.1:8765/health | jq
+```
+
+Example response:
+
+```json
+{
+  "ok": true,
+  "service": "zulip-status-manager-helper",
+  "phone": {
+    "state": "idle",
+    "active": false,
+    "ringing": false
+  }
+}
+```
+
+## Run the helper with systemd
+
+Create:
 
 ```text
-meet.example.org, pexip.example.org
+~/.config/systemd/user/zulip-status-manager-helper.service
 ```
 
-Full URLs may also be pasted. They are automatically reduced to their hostname.
+with:
 
-Example:
+```ini
+[Unit]
+Description=Zulip Status Manager Helper
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/lib/zulip-status-manager/helper.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+```
+
+Enable and start it:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now zulip-status-manager-helper.service
+```
+
+Check its status:
+
+```bash
+systemctl --user status zulip-status-manager-helper.service
+```
+
+Follow logs:
+
+```bash
+journalctl --user -u zulip-status-manager-helper.service -f
+```
+
+## Phone integration
+
+Phone-call detection uses GSConnect / KDE Connect telephony events.
+
+Typical events are:
 
 ```text
-https://meet.example.org/webapp/conference/123
+ringing
+talking
+talking + isCancel=true
 ```
 
-is stored as:
+The Status Manager changes to:
 
 ```text
-meet.example.org
+📞 Telefon
 ```
 
-Subdomains of a configured host are also accepted.
+when a call is active and restores the previous status after the call ends.
 
-For example, configuring:
+GSConnect must be connected to the phone for this feature.
+
+### Finding the GSConnect device
+
+Connected devices can be shown with:
+
+```bash
+gdbus call \
+  --session \
+  --dest org.gnome.Shell.Extensions.GSConnect \
+  --object-path /org/gnome/Shell/Extensions/GSConnect \
+  --method org.freedesktop.DBus.ObjectManager.GetManagedObjects
+```
+
+The output contains the device name and ID, for example:
 
 ```text
-example.org
+Name: Galaxy S25 Work
+Id:   54bda2f31fff4efb9ee8ef478837f86a
 ```
 
-also matches:
+A shorter overview is available with:
+
+```bash
+busctl --user tree org.gnome.Shell.Extensions.GSConnect
+```
+
+To inspect a specific device:
+
+```bash
+gdbus introspect \
+  --session \
+  --dest org.gnome.Shell.Extensions.GSConnect \
+  --object-path /org/gnome/Shell/Extensions/GSConnect/Device/<DEVICE_ID>
+```
+
+This makes it quick to identify the correct device when configuring phone integration.
+
+## GNOME Do Not Disturb
+
+Selected Zulip statuses can be linked to GNOME's system-wide Do Not Disturb mode.
+
+Configure this from the Tampermonkey menu:
 
 ```text
-meet.example.org
-video.example.org
+🔕 DND mit Status koppeln
 ```
 
-Use this carefully if the parent domain hosts unrelated websites.
-
-### Meeting status
-
-Select:
-
-`📝 Meeting-Status konfigurieren`
-
-Default values are:
+The helper controls:
 
 ```text
-Status: In einem Meeting
-Emoji: calendar
+org.gnome.desktop.notifications show-banners
 ```
 
-The emoji value is the Zulip emoji name, not the Unicode character.
+This deliberately uses system-wide DND instead of a Zulip-specific notification mode.
 
-Examples:
+## Meeting detection
+
+Meeting detection uses actual WebRTC audio traffic.
+
+The script monitors:
 
 ```text
-calendar
-movie_camera
-phone
-```
-
-## Zulip API key
-
-Use your personal Zulip API key.
-
-In Zulip, open your account settings and locate the API key section.
-
-Treat the API key like a password.
-
-The key is not embedded in the userscript and is not printed in debug output.
-
-It is stored locally in Tampermonkey storage.
-
-## How meeting detection works
-
-The script does not consider an open meeting website sufficient evidence that you are in a meeting.
-
-Instead, it intercepts creation of:
-
-```javascript
 RTCPeerConnection
 ```
 
-and periodically calls:
-
-```javascript
-RTCPeerConnection.getStats()
-```
-
-The script checks WebRTC statistics for:
+and checks RTP statistics for:
 
 ```text
 inbound-rtp
 outbound-rtp
 ```
 
-and watches whether the transmitted or received byte counters increase.
+A meeting is only considered active when audio RTP traffic is actually flowing.
 
-A meeting is therefore detected roughly as:
+This avoids triggering merely because a meeting page, waiting room or setup page is open.
 
-```text
-configured meeting domain
-        +
-RTCPeerConnection
-        +
-connected WebRTC connection
-        +
-active RTP traffic
-        =
-meeting active
-```
+## Status restore
 
-This avoids most false positives caused by:
+Before an automatic status change, the previous Zulip status is stored locally.
 
-* meeting landing pages
-* waiting rooms
-* device setup pages
-* an unused meeting tab left open
-
-## Meeting start
-
-By default, WebRTC statistics are checked every two seconds.
-
-The script requires two positive RTP checks before declaring a meeting active.
-
-This normally results in the meeting status being set a few seconds after the media connection becomes active.
-
-## Meeting end
-
-Some meeting applications do not close their `RTCPeerConnection` when the user leaves a meeting.
-
-The connection may remain in the `connected` state even after leaving the conference.
-
-For this reason, the script also has a global RTP inactivity watchdog.
-
-The default behavior is:
-
-```text
-No RTP traffic for 8 seconds
-        ↓
-Meeting considered ended
-        ↓
-Previous Zulip status restored
-```
-
-This makes meeting-end detection independent of WebRTC connection-state events.
-
-## Status restoration
-
-Before setting the meeting status, the script reads the current Zulip status and stores it locally.
+Status layers can therefore be restored correctly.
 
 Example:
 
 ```text
-Before meeting:
-🏠 Homeoffice
-
-During meeting:
-📅 In einem Meeting
-
-After meeting:
-🏠 Homeoffice
+Fokussiert
+    ↓
+In einem Meeting
+    ↓
+Telefon
+    ↓
+In einem Meeting
+    ↓
+Fokussiert
 ```
 
-If no status was set before the meeting:
+A manual recovery command is also available:
 
 ```text
-Before meeting:
-No status
-
-During meeting:
-📅 In einem Meeting
-
-After meeting:
-No status
+↩ Vorherigen Status wiederherstellen
 ```
 
-### Manual status changes
+## Privacy
 
-If you manually change your Zulip status while the meeting is active, the script will not overwrite that new status when the meeting ends.
-
-Example:
-
-```text
-Meeting starts:
-📅 In einem Meeting
-
-You manually change it to:
-🍴 Mittagspause
-
-Meeting ends:
-🍴 Mittagspause
-```
-
-The script checks whether the current Zulip status still matches the status it originally set before restoring the previous value.
-
-## Recovery
-
-The previous Zulip status is stored persistently in Tampermonkey.
-
-A menu command is available:
-
-`↩ Vorherigen Status wiederherstellen`
-
-This can be used if the browser or meeting page was terminated in a way that prevented the automatic restore from running.
-
-## Other menu commands
-
-### Show configuration
-
-`🔎 Konfiguration anzeigen`
-
-Displays:
-
-* Zulip URL
-* account email
-* whether an API key exists
-* configured meeting hosts
-* meeting status
-* meeting emoji
-* whether a previous-status backup exists
-
-The API key itself is not displayed.
-
-### Test Zulip connection
-
-`🧪 Zulip-Verbindung testen`
-
-Sets the configured meeting status manually.
-
-Use this to verify:
-
-* Zulip URL
-* API key
-* authentication
-* API permissions
-* status text
-* emoji
-
-### Delete configuration
-
-`🗑 Konfiguration löschen`
-
-Deletes all locally stored script settings.
-
-## Debugging
-
-Open Firefox Developer Tools with:
-
-```text
-F12
-```
-
-Open the console and filter for:
-
-```text
-WebRTC -> Zulip
-```
-
-Typical output during a working meeting may look like:
-
-```text
-[WebRTC -> Zulip] Meeting-Host erkannt: meet.example.org
-[WebRTC -> Zulip] WebRTC-Überwachung aktiviert.
-[WebRTC -> Zulip] PeerConnection #1 erstellt
-[WebRTC -> Zulip] Peer #1: connected
-[WebRTC -> Zulip] Peer #1: MEDIA AKTIV
-[WebRTC -> Zulip] MEETING ERKANNT
-[WebRTC -> Zulip] Meeting-Status gesetzt.
-```
-
-When leaving a meeting where the WebRTC connection remains open:
-
-```text
-[WebRTC -> Zulip] Peer #1: kein neuer RTP-Traffic
-[WebRTC -> Zulip] RTP inaktiv seit: 2s
-[WebRTC -> Zulip] RTP inaktiv seit: 4s
-[WebRTC -> Zulip] RTP inaktiv seit: 6s
-[WebRTC -> Zulip] RTP inaktiv seit: 8s
-[WebRTC -> Zulip] MEETING BEENDET
-[WebRTC -> Zulip] Vorheriger Zulip-Status wiederhergestellt.
-```
-
-Firefox also provides:
-
-```text
-about:webrtc
-```
-
-which is useful for inspecting active WebRTC peer connections and RTP statistics.
-
-## Privacy and security
-
-The script does not send meeting URLs, meeting names, participants, audio, video, or WebRTC statistics to Zulip.
+The userscript does not send meeting URLs, audio, video, participants or WebRTC statistics to Zulip.
 
 Only status-related Zulip API requests are made.
 
-Locally stored values include:
+Locally stored data includes:
 
-* Zulip URL
-* Zulip email address
-* Zulip API key
-* configured meeting hosts
-* configured status text
-* configured emoji
-* temporary previous-status data
+- Zulip URL
+- Zulip email address
+- Zulip API key
+- configured meeting hosts
+- status configuration
+- temporary restore state
 
-The API key is stored in Tampermonkey's local userscript storage.
-
-This should not be considered equivalent to a dedicated operating-system secret vault. Anyone with sufficient access to your browser profile may potentially access stored userscript data.
-
-## Permissions
-
-The userscript uses:
-
-```text
-@match   https://*/*
-@connect *
-```
-
-`@match https://*/*` is necessary because meeting hosts are configured dynamically and therefore cannot be hardcoded into the userscript metadata.
-
-The script exits immediately on domains that are not configured as meeting hosts.
-
-`@connect *` allows users to connect to arbitrary self-hosted Zulip instances.
-
-If you only use one known Zulip instance, you may restrict this manually, for example:
-
-```javascript
-// @connect chat.example.org
-```
-
-instead of:
-
-```javascript
-// @connect *
-```
-
-## Limitations
-
-Meeting detection depends on observable WebRTC RTP traffic.
-
-Some platforms may:
-
-* use unusual WebRTC architectures
-* keep media streams alive after leaving a room
-* use multiple peer connections
-* send background media traffic
-* use a non-WebRTC transport
-
-Such platforms may require platform-specific detection logic.
-
-A hard browser crash or system shutdown cannot execute immediate cleanup logic. The persistent status backup and manual restore command exist for this reason.
+The Zulip API key is stored in Tampermonkey storage and should be treated like a password.
 
 ## Compatibility
 
-Primary target:
+Primary development environment:
 
 ```text
 Firefox + Tampermonkey
+GNOME
+GSConnect
 ```
 
-Likely compatible with:
+The userscript should also work with Chromium-based browsers supported by Tampermonkey.
 
-```text
-Chrome / Chromium + Tampermonkey
-```
-
-but those combinations may behave differently and should be tested separately.
-
-## License
-
-Choose a license appropriate for your intended use.
-
-For a small reusable userscript, MIT is a simple option.
-
-Example:
-
-```text
-MIT License
-```
+Local helper features depend on the desktop environment and available integrations.
 
 ## Disclaimer
 
-This project is an independent userscript and is not affiliated with or endorsed by Zulip, Mozilla, Firefox, or Tampermonkey.
-
+This is an independent project and is not affiliated with or endorsed by Zulip, Tampermonkey, GNOME, KDE or GSConnect.
