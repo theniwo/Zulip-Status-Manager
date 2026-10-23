@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zulip Status Manager
 // @namespace    zulip-status-manager
-// @version      3.10.0
+// @version      3.10.1
 // @description  Automatically manages Zulip status based on WebRTC audio meetings, phone calls and custom status presets, with optional DND coupling.
 //
 // @match        *://*/*
@@ -26,7 +26,7 @@
     // ============================================================
 
     const SCRIPT_PREFIX =
-         '[Zulip Status Manager]';
+        '[Zulip Status Manager]';
 
     const DEFAULT_MEETING_STATUS_TEXT =
         'In einem Meeting';
@@ -51,6 +51,9 @@
 
     const PHONE_POLL_INTERVAL_MS =
         1000;
+
+    const PHONE_LEADER_LEASE_MS =
+        5000;
 
 
     // ============================================================
@@ -153,6 +156,9 @@
 
         PHONE_STATUS_ACTIVE:
             'phone_status_active',
+
+        PHONE_POLL_LEADER:
+            'phone_poll_leader',
 
         DND_LINKED_STATUSES:
             'dnd_linked_statuses',
@@ -974,8 +980,90 @@
     let phoneHelperErrorShown =
         false;
 
+    const PHONE_TAB_ID =
+        (
+            globalThis.crypto &&
+            typeof globalThis.crypto.randomUUID === 'function'
+        )
+            ? globalThis.crypto.randomUUID()
+            : `${Date.now()}-${Math.random()}`;
+
+
+    function claimPhonePollLeadership() {
+        const now =
+            Date.now();
+
+        const currentLeader =
+            GM_getValue(
+                STORAGE.PHONE_POLL_LEADER,
+                null
+            );
+
+        if (
+            currentLeader &&
+            currentLeader.id !== PHONE_TAB_ID &&
+            Number(currentLeader.expiresAt || 0) > now
+        ) {
+            return false;
+        }
+
+        GM_setValue(
+            STORAGE.PHONE_POLL_LEADER,
+            {
+                id:
+                    PHONE_TAB_ID,
+
+                expiresAt:
+                    now + PHONE_LEADER_LEASE_MS
+            }
+        );
+
+        /*
+         * Re-read after writing. If multiple tabs try to become
+         * leader at the same time, only the tab whose value
+         * remains in shared Tampermonkey storage may continue.
+         */
+        const verifiedLeader =
+            GM_getValue(
+                STORAGE.PHONE_POLL_LEADER,
+                null
+            );
+
+        return (
+            verifiedLeader &&
+            verifiedLeader.id === PHONE_TAB_ID
+        );
+    }
+
+
+    function releasePhonePollLeadership() {
+        const currentLeader =
+            GM_getValue(
+                STORAGE.PHONE_POLL_LEADER,
+                null
+            );
+
+        if (
+            currentLeader &&
+            currentLeader.id === PHONE_TAB_ID
+        ) {
+            GM_deleteValue(
+                STORAGE.PHONE_POLL_LEADER
+            );
+        }
+    }
+
 
     async function pollPhoneState() {
+        /*
+         * The userscript runs on every normal browser tab.
+         * Only one tab is allowed to poll the helper and mutate
+         * the shared phone status backup at a time.
+         */
+        if (!claimPhonePollLeadership()) {
+            return;
+        }
+
         try {
             const result =
                 await helperRequest(
@@ -1035,10 +1123,21 @@
     }
 
 
+    addEventListener(
+        'pagehide',
+        releasePhonePollLeadership
+    );
+
+
     setInterval(
         pollPhoneState,
         PHONE_POLL_INTERVAL_MS
     );
+
+    /*
+     * Do not wait for the first interval tick after script startup.
+     */
+    pollPhoneState();
 
 
     // ============================================================
@@ -2106,28 +2205,89 @@
             0;
 
         try {
-
             const phoneActive =
                 GM_getValue(
                     STORAGE.PHONE_STATUS_ACTIVE,
                     false
                 );
 
+            const customActive =
+                GM_getValue(
+                    STORAGE.CUSTOM_STATUS_ACTIVE,
+                    false
+                );
+
+            const preMeeting =
+                GM_getValue(
+                    STORAGE.PREVIOUS_STATUS,
+                    null
+                );
+
 
             /*
-             * Keep Telefon visible if the call continues.
+             * Phone is the top-most layer.
              *
-             * Only rewrite the state that should appear
-             * after the call ends.
+             * If a meeting ends while a call is still active,
+             * keep Telefon visible. Only change the status that
+             * should become visible when the phone call ends.
+             *
+             * If a custom status exists below the phone layer,
+             * that custom status wins over the now-ended meeting.
              */
             if (phoneActive) {
-                const preMeeting =
-                    GM_getValue(
-                        STORAGE.PREVIOUS_STATUS,
-                        null
-                    );
+                if (customActive) {
+                    const customId =
+                        GM_getValue(
+                            STORAGE.CUSTOM_STATUS_ID,
+                            ''
+                        );
 
-                if (preMeeting !== null) {
+                    const customStatus =
+                        getCustomStatusById(
+                            customId
+                        );
+
+                    if (customStatus) {
+                        GM_setValue(
+                            STORAGE.PHONE_PREVIOUS_STATUS,
+                            statusFromPreset(
+                                customStatus
+                            )
+                        );
+
+                        /*
+                         * A custom status selected during the
+                         * meeting originally restores to Meeting.
+                         * Rebase that restore target to the status
+                         * from before the meeting.
+                         */
+                        const customPrevious =
+                            GM_getValue(
+                                STORAGE.CUSTOM_PREVIOUS_STATUS,
+                                null
+                            );
+
+                        if (
+                            customPrevious &&
+                            isOurMeetingStatus(
+                                customPrevious
+                            ) &&
+                            preMeeting !== null
+                        ) {
+                            GM_setValue(
+                                STORAGE.CUSTOM_PREVIOUS_STATUS,
+                                preMeeting
+                            );
+                        }
+
+                    } else if (preMeeting !== null) {
+                        GM_setValue(
+                            STORAGE.PHONE_PREVIOUS_STATUS,
+                            preMeeting
+                        );
+                    }
+
+                } else if (preMeeting !== null) {
                     GM_setValue(
                         STORAGE.PHONE_PREVIOUS_STATUS,
                         preMeeting
@@ -2151,33 +2311,133 @@
             }
 
 
-            const customActive =
-                GM_getValue(
-                    STORAGE.CUSTOM_STATUS_ACTIVE,
-                    false
-                );
-
-
+            /*
+             * A custom status can exist in two different ways:
+             *
+             * 1. It was already active before the meeting.
+             *    In that case Meeting is still visible now and
+             *    the custom status must actually be restored.
+             *
+             * 2. It was selected while the meeting was running.
+             *    Then the custom status is already visible and
+             *    only its restore target must be rebased from
+             *    Meeting to the pre-meeting status.
+             */
             if (customActive) {
-                const preMeeting =
+                const current =
+                    await getCurrentZulipStatus();
+
+                const customId =
                     GM_getValue(
-                        STORAGE.PREVIOUS_STATUS,
-                        null
+                        STORAGE.CUSTOM_STATUS_ID,
+                        ''
                     );
 
-                if (preMeeting !== null) {
-                    GM_setValue(
-                        STORAGE.CUSTOM_PREVIOUS_STATUS,
-                        preMeeting
+                const customStatus =
+                    getCustomStatusById(
+                        customId
                     );
+
+                const currentIsCustom =
+                    Boolean(
+                        customStatus &&
+                        current.status_text ===
+                            customStatus.text &&
+                        current.emoji_name ===
+                            customStatus.emojiName
+                    );
+
+
+                /*
+                 * Custom status was active before the meeting.
+                 * Meeting is still visible -> restore pre-meeting
+                 * status, which is the custom status.
+                 */
+                if (isOurMeetingStatus(current)) {
+                    if (preMeeting !== null) {
+                        await restoreStatusObject(
+                            preMeeting
+                        );
+                    }
+
+                    GM_deleteValue(
+                        STORAGE.PREVIOUS_STATUS
+                    );
+
+                    GM_deleteValue(
+                        STORAGE.MEETING_STATUS_ACTIVE
+                    );
+
+                    await restoreUnderlyingDnd();
+
+                    log(
+                        'Meeting beendet -> vorheriger Custom-Status wiederhergestellt.'
+                    );
+
+                    return;
                 }
 
+
+                /*
+                 * Custom status was selected during the meeting.
+                 * Keep it visible and only make its later restore
+                 * return to the status from before the meeting.
+                 */
+                if (currentIsCustom) {
+                    if (preMeeting !== null) {
+                        GM_setValue(
+                            STORAGE.CUSTOM_PREVIOUS_STATUS,
+                            preMeeting
+                        );
+                    }
+
+                    GM_deleteValue(
+                        STORAGE.PREVIOUS_STATUS
+                    );
+
+                    GM_deleteValue(
+                        STORAGE.MEETING_STATUS_ACTIVE
+                    );
+
+                    await restoreUnderlyingDnd();
+
+                    log(
+                        'Meeting beendet -> aktiver Custom-Status bleibt bestehen.'
+                    );
+
+                    return;
+                }
+
+
+                /*
+                 * Zulip was changed externally while internal
+                 * custom-state metadata was still present.
+                 * Respect that external/manual status.
+                 */
                 GM_deleteValue(
                     STORAGE.PREVIOUS_STATUS
                 );
 
                 GM_deleteValue(
                     STORAGE.MEETING_STATUS_ACTIVE
+                );
+
+                GM_deleteValue(
+                    STORAGE.CUSTOM_PREVIOUS_STATUS
+                );
+
+                GM_deleteValue(
+                    STORAGE.CUSTOM_STATUS_ACTIVE
+                );
+
+                GM_deleteValue(
+                    STORAGE.CUSTOM_STATUS_ID
+                );
+
+                await disableDnd();
+
+                log(
+                    'Meeting beendet -> extern geänderter Status bleibt bestehen.'
                 );
 
                 return;
