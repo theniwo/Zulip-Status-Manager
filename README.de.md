@@ -501,6 +501,21 @@ Das Userscript sollte grundsätzlich auch mit Chromium-basierten Browsern und Ta
 
 Die lokalen Helper-Funktionen hängen von der jeweiligen Desktop-Umgebung und den verfügbaren Integrationen ab.
 
-## Hinweis
+## 🤖 Vibe-Coding-Disclaimer
+
+Dieses Projekt wurde mit erheblicher Unterstützung durch KI entwickelt – oder, weniger vornehm ausgedrückt: **Es wurde stellenweise ziemlich hart gevibecoded.**
+
+Der Code wurde getestet, verstanden und absichtlich eingesetzt. Trotzdem gilt:
+
+- Benutze ihn auf eigene Gefahr.
+- Lies den Code, bevor du ihm Zugang zu deinem Zulip-Account, API-Keys oder Desktop gewährst.
+- Halte Backups bereit.
+- Wenn etwas explodiert, deine Benachrichtigungen für immer verstummen oder dein Status plötzlich behauptet, du würdest gerade durchdrehen: Du wurdest gewarnt.
+
+KI kann überzeugend aussehenden Unsinn produzieren. Dieses Repository erhebt daher keinen Anspruch darauf, frei von kreativen Halluzinationen, unnötig komplizierten Lösungen oder gelegentlichem digitalen Voodoo zu sein.
+
+**Keine Garantie. Keine Haftung. Nur Vibes.**
+
+## ⚠️  Hinweis
 
 Dieses Projekt ist unabhängig und steht in keiner Verbindung zu Zulip, Tampermonkey, GNOME, KDE oder GSConnect.

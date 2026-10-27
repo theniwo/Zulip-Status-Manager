@@ -503,6 +503,21 @@ The userscript should also work with Chromium-based browsers supported by Tamper
 
 Desktop integrations depend on the local environment.
 
-## Disclaimer
+## 🤖 Vibe Coding Disclaimer
+
+This project was developed with substantial AI assistance – or, less politely: **parts of it were vibe coded pretty hard.**
+
+The code has been tested, understood and intentionally deployed. Still:
+
+- Use it at your own risk.
+- Read the code before giving it access to your Zulip account, API keys or desktop environment.
+- Keep backups.
+- If something explodes, your notifications go silent forever, or your status suddenly claims that you're losing your mind: you were warned.
+
+AI can produce extremely convincing nonsense. This repository therefore makes no claim to be free of creative hallucinations, unnecessarily complicated solutions or the occasional bit of digital voodoo.
+
+**No warranty. No liability. Just vibes.**
+
+## ⚠️  Disclaimer
 
 This is an independent project and is not affiliated with Zulip, Tampermonkey, GNOME, KDE or GSConnect.
