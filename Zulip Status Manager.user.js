@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Zulip Status Manager
 // @namespace    zulip-status-manager
-// @version      3.10.1
-// @description  Automatically manages Zulip status based on WebRTC audio meetings, phone calls and custom status presets, with optional DND coupling.
+// @version      3.11.0
+// @description  Automatically manages Zulip status based on WebRTC audio meetings, phone calls and custom status presets, with optional system-wide DND coupling.
 //
 // @match        *://*/*
 // @run-at       document-start
@@ -21,10 +21,6 @@
 (function () {
     'use strict';
 
-    // ============================================================
-    // GENERAL SETTINGS
-    // ============================================================
-
     const SCRIPT_PREFIX =
         '[Zulip Status Manager]';
 
@@ -37,28 +33,14 @@
     const DND_HELPER_URL =
         'http://127.0.0.1:8765';
 
-    const POLL_INTERVAL_MS =
-        2000;
+    const POLL_INTERVAL_MS = 2000;
+    const REQUIRED_ACTIVE_POLLS = 2;
+    const MEETING_END_GRACE_MS = 8000;
+    const WATCHDOG_INTERVAL_MS = 2000;
 
-    const REQUIRED_ACTIVE_POLLS =
-        2;
+    const PHONE_POLL_INTERVAL_MS = 1000;
+    const PHONE_LEADER_LEASE_MS = 5000;
 
-    const MEETING_END_GRACE_MS =
-        8000;
-
-    const WATCHDOG_INTERVAL_MS =
-        2000;
-
-    const PHONE_POLL_INTERVAL_MS =
-        1000;
-
-    const PHONE_LEADER_LEASE_MS =
-        5000;
-
-
-    // ============================================================
-    // CUSTOM STATUSES
-    // ============================================================
 
     const CUSTOM_STATUSES = [
         {
@@ -74,7 +56,6 @@
             label: '📵 DND'
         },
         {
-            // Old ID retained for compatibility.
             id: 'hyperfocus',
             text: 'Fokussiert',
             emojiName: 'brain',
@@ -112,10 +93,6 @@
         }
     ];
 
-
-    // ============================================================
-    // STORAGE KEYS
-    // ============================================================
 
     const STORAGE = {
         ZULIP_URL:
@@ -168,10 +145,6 @@
     };
 
 
-    // ============================================================
-    // LOGGING
-    // ============================================================
-
     function log(...args) {
         console.log(
             SCRIPT_PREFIX,
@@ -196,10 +169,6 @@
     }
 
 
-    // ============================================================
-    // STATUS HELPERS
-    // ============================================================
-
     function emptyStatus() {
         return {
             status_text: '',
@@ -218,11 +187,8 @@
             emoji_name:
                 status.emojiName,
 
-            emoji_code:
-                '',
-
-            reaction_type:
-                ''
+            emoji_code: '',
+            reaction_type: ''
         };
     }
 
@@ -244,10 +210,6 @@
     }
 
 
-    // ============================================================
-    // NORMALIZATION
-    // ============================================================
-
     function normalizeZulipUrl(input) {
         let value =
             String(input || '').trim();
@@ -256,7 +218,9 @@
             return '';
         }
 
-        if (!/^https?:\/\//i.test(value)) {
+        if (
+            !/^https?:\/\//i.test(value)
+        ) {
             value =
                 'https://' + value;
         }
@@ -277,12 +241,15 @@
         }
 
         try {
-            if (/^https?:\/\//i.test(value)) {
+            if (
+                /^https?:\/\//i.test(
+                    value
+                )
+            ) {
                 value =
                     new URL(value).hostname;
             }
-        } catch (e) {
-            // fallback
+        } catch (_) {
         }
 
         return value
@@ -308,10 +275,6 @@
         ];
     }
 
-
-    // ============================================================
-    // CONFIG
-    // ============================================================
 
     function getZulipConfig() {
         return {
@@ -359,9 +322,13 @@
             ];
         }
 
-        if (typeof stored === 'string') {
+        if (
+            typeof stored === 'string'
+        ) {
             const migrated =
-                parseMeetingHosts(stored);
+                parseMeetingHosts(
+                    stored
+                );
 
             GM_setValue(
                 STORAGE.MEETING_HOSTS,
@@ -403,18 +370,11 @@
             emoji_name:
                 getMeetingStatusEmoji(),
 
-            emoji_code:
-                '',
-
-            reaction_type:
-                ''
+            emoji_code: '',
+            reaction_type: ''
         };
     }
 
-
-    // ============================================================
-    // DND CONFIGURATION
-    // ============================================================
 
     function getDndLinkedStatuses() {
         const stored =
@@ -437,19 +397,21 @@
     }
 
 
-    function isStatusLinkedToDnd(status) {
+    function isStatusLinkedToDnd(
+        status
+    ) {
         if (!status) {
             return false;
         }
 
-        return getDndLinkedStatuses()
-            .includes(status.id);
+        return (
+            getDndLinkedStatuses()
+                .includes(
+                    status.id
+                )
+        );
     }
 
-
-    // ============================================================
-    // LOCAL HELPER
-    // ============================================================
 
     function helperRequest(
         method,
@@ -465,8 +427,7 @@
                         DND_HELPER_URL +
                         path,
 
-                    timeout:
-                        3000,
+                    timeout: 10000,
 
                     onload(response) {
                         if (
@@ -480,16 +441,37 @@
                                     )
                                 );
 
-                            } catch (e) {
+                            } catch (_) {
                                 resolve(null);
                             }
 
                             return;
                         }
 
+                        let message =
+                            `Helper HTTP ${response.status}`;
+
+                        try {
+                            const payload =
+                                JSON.parse(
+                                    response.responseText
+                                );
+
+                            if (
+                                payload &&
+                                payload.error
+                            ) {
+                                message +=
+                                    ': ' +
+                                    payload.error;
+                            }
+
+                        } catch (_) {
+                        }
+
                         reject(
                             new Error(
-                                `Helper HTTP ${response.status}`
+                                message
                             )
                         );
                     },
@@ -515,10 +497,6 @@
     }
 
 
-    // ============================================================
-    // DND
-    // ============================================================
-
     async function enableDnd() {
         await helperRequest(
             'POST',
@@ -531,7 +509,7 @@
         );
 
         log(
-            'DND aktiviert.'
+            'DND aktiviert: GNOME + Zulip Sounds.'
         );
     }
 
@@ -557,18 +535,21 @@
         );
 
         log(
-            'DND deaktiviert.'
+            'DND deaktiviert: vorherige Einstellungen wiederhergestellt.'
         );
     }
 
 
-    async function applyDndForStatus(status) {
+    async function applyDndForStatus(
+        status
+    ) {
         if (
             status &&
-            isStatusLinkedToDnd(status)
+            isStatusLinkedToDnd(
+                status
+            )
         ) {
             await enableDnd();
-
             return;
         }
 
@@ -590,11 +571,8 @@
                     ''
                 );
 
-            const status =
-                getCustomStatusById(id);
-
             await applyDndForStatus(
-                status
+                getCustomStatusById(id)
             );
 
             return;
@@ -603,10 +581,6 @@
         await disableDnd();
     }
 
-
-    // ============================================================
-    // ZULIP API
-    // ============================================================
 
     function zulipRequest({
         method,
@@ -646,7 +620,7 @@
                     url: endpoint,
 
                     headers: {
-                        'Authorization':
+                        Authorization:
                             `Basic ${auth}`,
 
                         'Content-Type':
@@ -654,9 +628,7 @@
                     },
 
                     data,
-
-                    timeout:
-                        10000,
+                    timeout: 10000,
 
                     onload(response) {
                         if (
@@ -670,8 +642,7 @@
                                     JSON.parse(
                                         response.responseText
                                     );
-                            } catch (e) {
-                                // no JSON
+                            } catch (_) {
                             }
 
                             resolve({
@@ -698,7 +669,9 @@
                         reject(
                             new Error(
                                 'Zulip Request fehlgeschlagen: ' +
-                                JSON.stringify(response)
+                                JSON.stringify(
+                                    response
+                                )
                             )
                         );
                     },
@@ -716,8 +689,7 @@
     }
 
 
-    let cachedOwnUserId =
-        null;
+    let cachedOwnUserId = null;
 
 
     async function getOwnUserId() {
@@ -864,7 +836,9 @@
     }
 
 
-    async function restoreStatusObject(status) {
+    async function restoreStatusObject(
+        status
+    ) {
         status =
             status || emptyStatus();
 
@@ -875,7 +849,6 @@
             !status.reaction_type
         ) {
             await clearZulipStatus();
-
             return;
         }
 
@@ -887,10 +860,6 @@
         );
     }
 
-
-    // ============================================================
-    // PHONE CALL LAYER
-    // ============================================================
 
     async function phoneCallStarted() {
         if (
@@ -980,10 +949,13 @@
     let phoneHelperErrorShown =
         false;
 
+
     const PHONE_TAB_ID =
         (
             globalThis.crypto &&
-            typeof globalThis.crypto.randomUUID === 'function'
+            typeof globalThis.crypto
+                .randomUUID ===
+                'function'
         )
             ? globalThis.crypto.randomUUID()
             : `${Date.now()}-${Math.random()}`;
@@ -1001,8 +973,12 @@
 
         if (
             currentLeader &&
-            currentLeader.id !== PHONE_TAB_ID &&
-            Number(currentLeader.expiresAt || 0) > now
+            currentLeader.id !==
+                PHONE_TAB_ID &&
+            Number(
+                currentLeader.expiresAt ||
+                0
+            ) > now
         ) {
             return false;
         }
@@ -1014,38 +990,35 @@
                     PHONE_TAB_ID,
 
                 expiresAt:
-                    now + PHONE_LEADER_LEASE_MS
+                    now +
+                    PHONE_LEADER_LEASE_MS
             }
         );
 
-        /*
-         * Re-read after writing. If multiple tabs try to become
-         * leader at the same time, only the tab whose value
-         * remains in shared Tampermonkey storage may continue.
-         */
-        const verifiedLeader =
+        const verified =
             GM_getValue(
                 STORAGE.PHONE_POLL_LEADER,
                 null
             );
 
-        return (
-            verifiedLeader &&
-            verifiedLeader.id === PHONE_TAB_ID
+        return Boolean(
+            verified &&
+            verified.id ===
+                PHONE_TAB_ID
         );
     }
 
 
     function releasePhonePollLeadership() {
-        const currentLeader =
+        const leader =
             GM_getValue(
                 STORAGE.PHONE_POLL_LEADER,
                 null
             );
 
         if (
-            currentLeader &&
-            currentLeader.id === PHONE_TAB_ID
+            leader &&
+            leader.id === PHONE_TAB_ID
         ) {
             GM_deleteValue(
                 STORAGE.PHONE_POLL_LEADER
@@ -1055,12 +1028,9 @@
 
 
     async function pollPhoneState() {
-        /*
-         * The userscript runs on every normal browser tab.
-         * Only one tab is allowed to poll the helper and mutate
-         * the shared phone status backup at a time.
-         */
-        if (!claimPhonePollLeadership()) {
+        if (
+            !claimPhonePollLeadership()
+        ) {
             return;
         }
 
@@ -1093,7 +1063,6 @@
                 !phoneActive
             ) {
                 await phoneCallStarted();
-
                 return;
             }
 
@@ -1134,15 +1103,9 @@
         PHONE_POLL_INTERVAL_MS
     );
 
-    /*
-     * Do not wait for the first interval tick after script startup.
-     */
+
     pollPhoneState();
 
-
-    // ============================================================
-    // CUSTOM STATUS BACKUP
-    // ============================================================
 
     async function backupCurrentCustomStatus() {
         const meetingActive =
@@ -1180,11 +1143,9 @@
     }
 
 
-    // ============================================================
-    // CUSTOM STATUS
-    // ============================================================
-
-    async function setCustomStatus(status) {
+    async function setCustomStatus(
+        status
+    ) {
         try {
             await backupCurrentCustomStatus();
 
@@ -1291,18 +1252,13 @@
     }
 
 
-    // ============================================================
-    // MEETING BACKUP
-    // ============================================================
-
     async function backupCurrentStatus() {
-        const stored =
+        if (
             GM_getValue(
                 STORAGE.PREVIOUS_STATUS,
                 null
-            );
-
-        if (stored !== null) {
+            ) !== null
+        ) {
             return;
         }
 
@@ -1316,14 +1272,15 @@
     }
 
 
-    function isOurMeetingStatus(status) {
+    function isOurMeetingStatus(
+        status
+    ) {
         return (
             status &&
             String(
                 status.status_text || ''
             ) ===
-                getMeetingStatusText()
-            &&
+                getMeetingStatusText() &&
             String(
                 status.emoji_name || ''
             ) ===
@@ -1386,10 +1343,6 @@
     }
 
 
-    // ============================================================
-    // DND LINK CONFIG
-    // ============================================================
-
     function configureDndStatusLinks() {
         const currentlyLinked =
             getDndLinkedStatuses();
@@ -1441,6 +1394,7 @@
                 '0 = alle Kopplungen entfernen\n\n' +
 
                 'Aktuell gekoppelt:\n' +
+
                 (
                     currentLabels.length
                         ? currentLabels.join('\n')
@@ -1457,61 +1411,39 @@
         const normalizedInput =
             String(input).trim();
 
-        if (normalizedInput === '0') {
-            const removed =
-                CUSTOM_STATUSES.filter(
-                    status =>
-                        currentlyLinked.includes(
-                            status.id
-                        )
-                );
-
+        if (
+            normalizedInput === '0'
+        ) {
             GM_setValue(
                 STORAGE.DND_LINKED_STATUSES,
                 []
             );
 
             alert(
-                'Alle DND-Kopplungen wurden entfernt.\n\n' +
-
-                'Entfernt:\n' +
-                (
-                    removed.length
-                        ? removed
-                            .map(
-                                status =>
-                                    status.label
-                            )
-                            .join('\n')
-                        : '(keine)'
-                ) +
-
-                '\n\nAktuell gekoppelt:\n' +
-                '(keine)'
+                'Alle DND-Kopplungen wurden entfernt.'
             );
 
             return;
         }
 
-        const numbers =
-            [
-                ...new Set(
-                    normalizedInput
-                        .split(/[\s,;]+/)
-                        .map(
-                            value =>
-                                Number.parseInt(
-                                    value,
-                                    10
-                                )
-                        )
-                        .filter(
-                            Number.isInteger
-                        )
-                )
-            ];
+        const numbers = [
+            ...new Set(
+                normalizedInput
+                    .split(/[\s,;]+/)
+                    .map(
+                        value =>
+                            Number.parseInt(
+                                value,
+                                10
+                            )
+                    )
+                    .filter(
+                        Number.isInteger
+                    )
+            )
+        ];
 
-        if (numbers.length === 0) {
+        if (!numbers.length) {
             alert(
                 'Keine gültige Auswahl eingegeben.'
             );
@@ -1541,10 +1473,9 @@
                 currentlyLinked
             );
 
-        const added = [];
-        const removed = [];
-
-        for (const number of numbers) {
+        for (
+            const number of numbers
+        ) {
             const status =
                 CUSTOM_STATUSES[
                     number - 1
@@ -1559,17 +1490,9 @@
                     status.id
                 );
 
-                removed.push(
-                    status
-                );
-
             } else {
                 linked.add(
                     status.id
-                );
-
-                added.push(
-                    status
                 );
             }
         }
@@ -1588,44 +1511,20 @@
             );
 
         alert(
-            'DND-Kopplung geändert.\n\n' +
-
-            'Hinzugefügt:\n' +
-            (
-                added.length
-                    ? added.map(
-                        status =>
-                            status.label
-                    ).join('\n')
-                    : '(keine)'
-            ) +
-
-            '\n\nEntfernt:\n' +
-            (
-                removed.length
-                    ? removed.map(
-                        status =>
-                            status.label
-                    ).join('\n')
-                    : '(keine)'
-            ) +
-
-            '\n\nAktuell gekoppelt:\n' +
+            'Aktuell mit DND gekoppelt:\n\n' +
             (
                 active.length
-                    ? active.map(
-                        status =>
-                            status.label
-                    ).join('\n')
+                    ? active
+                        .map(
+                            status =>
+                                status.label
+                        )
+                        .join('\n')
                     : '(keine)'
             )
         );
     }
 
-
-    // ============================================================
-    // CONFIGURATION
-    // ============================================================
 
     function configureZulip() {
         const current =
@@ -1708,7 +1607,9 @@
         }
 
         const hosts =
-            parseMeetingHosts(input);
+            parseMeetingHosts(
+                input
+            );
 
         if (!hosts.length) {
             alert(
@@ -1746,7 +1647,9 @@
             return;
         }
 
-        if (!String(text).trim()) {
+        if (
+            !String(text).trim()
+        ) {
             alert(
                 'Der Meeting-Status darf nicht leer sein.'
             );
@@ -1808,13 +1711,8 @@
     }
 
 
-    // ============================================================
-    // MANUAL RESTORE
-    // ============================================================
-
     async function manualRestore() {
         try {
-
             if (
                 GM_getValue(
                     STORAGE.PHONE_STATUS_ACTIVE,
@@ -1835,7 +1733,6 @@
 
                 return;
             }
-
 
             if (
                 GM_getValue(
@@ -1865,7 +1762,6 @@
                 return;
             }
 
-
             if (
                 GM_getValue(
                     STORAGE.CUSTOM_PREVIOUS_STATUS,
@@ -1873,10 +1769,8 @@
                 ) !== null
             ) {
                 await restorePreviousCustomStatus();
-
                 return;
             }
-
 
             if (
                 GM_getValue(
@@ -1914,14 +1808,9 @@
                 GM_deleteValue(key)
         );
 
-        cachedOwnUserId =
-            null;
+        cachedOwnUserId = null;
     }
 
-
-    // ============================================================
-    // MENU
-    // ============================================================
 
     for (
         const status of
@@ -1943,48 +1832,40 @@
         clearCustomStatus
     );
 
-
     GM_registerMenuCommand(
         '↩ Vorherigen Status wiederherstellen',
         manualRestore
     );
-
 
     GM_registerMenuCommand(
         '🔕 DND mit Status koppeln',
         configureDndStatusLinks
     );
 
-
     GM_registerMenuCommand(
         '🧪 Helper testen',
         testHelper
     );
-
 
     GM_registerMenuCommand(
         '⚙ Zulip konfigurieren',
         configureZulip
     );
 
-
     GM_registerMenuCommand(
         '🌐 Meeting-Domains konfigurieren',
         configureMeetingHosts
     );
-
 
     GM_registerMenuCommand(
         '📝 Meeting-Status konfigurieren',
         configureMeetingStatus
     );
 
-
     GM_registerMenuCommand(
         '🧪 Zulip-Verbindung testen',
         testZulipStatus
     );
-
 
     GM_registerMenuCommand(
         '🗑 Konfiguration löschen',
@@ -1992,18 +1873,13 @@
     );
 
 
-    // ============================================================
-    // MEETING HOST
-    // ============================================================
-
     function hostMatches(
         currentHost,
         configuredHost
     ) {
         return (
             currentHost ===
-                configuredHost
-            ||
+                configuredHost ||
             currentHost.endsWith(
                 '.' +
                 configuredHost
@@ -2026,19 +1902,12 @@
     }
 
 
-    /*
-     * Phone polling and menus remain active everywhere.
-     *
-     * Only WebRTC interception is limited to meeting hosts.
-     */
-    if (!currentPageIsMeetingHost()) {
+    if (
+        !currentPageIsMeetingHost()
+    ) {
         return;
     }
 
-
-    // ============================================================
-    // WEBRTC
-    // ============================================================
 
     const win =
         unsafeWindow;
@@ -2057,30 +1926,12 @@
     const peerConnections =
         new Map();
 
+    let nextPeerId = 1;
+    let meetingActive = false;
+    let meetingTransitionRunning = false;
+    let activePollCounter = 0;
+    let lastAudioActivityAt = 0;
 
-    let nextPeerId =
-        1;
-
-
-    let meetingActive =
-        false;
-
-
-    let meetingTransitionRunning =
-        false;
-
-
-    let activePollCounter =
-        0;
-
-
-    let lastAudioActivityAt =
-        0;
-
-
-    // ============================================================
-    // MEETING START
-    // ============================================================
 
     async function meetingStarted() {
         if (
@@ -2094,20 +1945,12 @@
             true;
 
         try {
-
             const phoneActive =
                 GM_getValue(
                     STORAGE.PHONE_STATUS_ACTIVE,
                     false
                 );
 
-
-            /*
-             * Phone call is the top-most layer.
-             *
-             * If a meeting starts during a call, keep Telefon
-             * visible and make Meeting the new restore target.
-             */
             if (phoneActive) {
                 const underlying =
                     GM_getValue(
@@ -2132,8 +1975,7 @@
                     getMeetingStatusObject()
                 );
 
-                meetingActive =
-                    true;
+                meetingActive = true;
 
                 GM_setValue(
                     STORAGE.MEETING_STATUS_ACTIVE,
@@ -2147,28 +1989,21 @@
                 return;
             }
 
-
             await backupCurrentStatus();
-
 
             await updateZulipStatus(
                 getMeetingStatusText(),
                 getMeetingStatusEmoji()
             );
 
-
             await disableDnd();
 
-
-            meetingActive =
-                true;
-
+            meetingActive = true;
 
             GM_setValue(
                 STORAGE.MEETING_STATUS_ACTIVE,
                 true
             );
-
 
         } catch (err) {
             alert(
@@ -2183,11 +2018,9 @@
     }
 
 
-    // ============================================================
-    // MEETING END
-    // ============================================================
-
-    async function meetingEnded(reason) {
+    async function meetingEnded(
+        reason
+    ) {
         if (
             !meetingActive ||
             meetingTransitionRunning
@@ -2198,11 +2031,8 @@
         meetingTransitionRunning =
             true;
 
-        meetingActive =
-            false;
-
-        activePollCounter =
-            0;
+        meetingActive = false;
+        activePollCounter = 0;
 
         try {
             const phoneActive =
@@ -2224,16 +2054,6 @@
                 );
 
 
-            /*
-             * Phone is the top-most layer.
-             *
-             * If a meeting ends while a call is still active,
-             * keep Telefon visible. Only change the status that
-             * should become visible when the phone call ends.
-             *
-             * If a custom status exists below the phone layer,
-             * that custom status wins over the now-ended meeting.
-             */
             if (phoneActive) {
                 if (customActive) {
                     const customId =
@@ -2255,12 +2075,6 @@
                             )
                         );
 
-                        /*
-                         * A custom status selected during the
-                         * meeting originally restores to Meeting.
-                         * Rebase that restore target to the status
-                         * from before the meeting.
-                         */
                         const customPrevious =
                             GM_getValue(
                                 STORAGE.CUSTOM_PREVIOUS_STATUS,
@@ -2280,14 +2094,18 @@
                             );
                         }
 
-                    } else if (preMeeting !== null) {
+                    } else if (
+                        preMeeting !== null
+                    ) {
                         GM_setValue(
                             STORAGE.PHONE_PREVIOUS_STATUS,
                             preMeeting
                         );
                     }
 
-                } else if (preMeeting !== null) {
+                } else if (
+                    preMeeting !== null
+                ) {
                     GM_setValue(
                         STORAGE.PHONE_PREVIOUS_STATUS,
                         preMeeting
@@ -2311,18 +2129,6 @@
             }
 
 
-            /*
-             * A custom status can exist in two different ways:
-             *
-             * 1. It was already active before the meeting.
-             *    In that case Meeting is still visible now and
-             *    the custom status must actually be restored.
-             *
-             * 2. It was selected while the meeting was running.
-             *    Then the custom status is already visible and
-             *    only its restore target must be rebased from
-             *    Meeting to the pre-meeting status.
-             */
             if (customActive) {
                 const current =
                     await getCurrentZulipStatus();
@@ -2348,13 +2154,14 @@
                     );
 
 
-                /*
-                 * Custom status was active before the meeting.
-                 * Meeting is still visible -> restore pre-meeting
-                 * status, which is the custom status.
-                 */
-                if (isOurMeetingStatus(current)) {
-                    if (preMeeting !== null) {
+                if (
+                    isOurMeetingStatus(
+                        current
+                    )
+                ) {
+                    if (
+                        preMeeting !== null
+                    ) {
                         await restoreStatusObject(
                             preMeeting
                         );
@@ -2378,13 +2185,10 @@
                 }
 
 
-                /*
-                 * Custom status was selected during the meeting.
-                 * Keep it visible and only make its later restore
-                 * return to the status from before the meeting.
-                 */
                 if (currentIsCustom) {
-                    if (preMeeting !== null) {
+                    if (
+                        preMeeting !== null
+                    ) {
                         GM_setValue(
                             STORAGE.CUSTOM_PREVIOUS_STATUS,
                             preMeeting
@@ -2409,11 +2213,6 @@
                 }
 
 
-                /*
-                 * Zulip was changed externally while internal
-                 * custom-state metadata was still present.
-                 * Respect that external/manual status.
-                 */
                 GM_deleteValue(
                     STORAGE.PREVIOUS_STATUS
                 );
@@ -2446,7 +2245,6 @@
 
             await restorePreviousStatus();
 
-
         } catch (err) {
             alert(
                 'Vorheriger Status konnte nicht wiederhergestellt werden:\n\n' +
@@ -2460,18 +2258,15 @@
     }
 
 
-    // ============================================================
-    // WEBRTC AUDIO DETECTION
-    // ============================================================
-
-    async function inspectStats(info) {
+    async function inspectStats(
+        info
+    ) {
         const pc =
             info.pc;
 
         if (
             pc.connectionState ===
-                'closed'
-            ||
+                'closed' ||
             pc.signalingState ===
                 'closed'
         ) {
@@ -2484,7 +2279,7 @@
             stats =
                 await pc.getStats();
 
-        } catch (err) {
+        } catch (_) {
             return;
         }
 
@@ -2500,8 +2295,7 @@
 
                 if (
                     report.type !==
-                        'inbound-rtp'
-                    &&
+                        'inbound-rtp' &&
                     report.type !==
                         'outbound-rtp'
                 ) {
@@ -2551,8 +2345,7 @@
 
                 if (
                     typeof previousBytes ===
-                        'number'
-                    &&
+                        'number' &&
                     currentBytes >
                         previousBytes
                 ) {
@@ -2581,8 +2374,7 @@
             }
 
         } else {
-            activePollCounter =
-                0;
+            activePollCounter = 0;
         }
     }
 
@@ -2617,11 +2409,9 @@
     );
 
 
-    // ============================================================
-    // PEER CONNECTION
-    // ============================================================
-
-    function startStatsPolling(info) {
+    function startStatsPolling(
+        info
+    ) {
         if (info.interval) {
             return;
         }
@@ -2638,7 +2428,9 @@
     }
 
 
-    function stopStatsPolling(info) {
+    function stopStatsPolling(
+        info
+    ) {
         if (info.interval) {
             clearInterval(
                 info.interval
@@ -2672,7 +2464,9 @@
     }
 
 
-    function attachPeerListeners(info) {
+    function attachPeerListeners(
+        info
+    ) {
         const pc =
             info.pc;
 
@@ -2680,7 +2474,6 @@
             'connectionstatechange',
 
             () => {
-
                 if (
                     pc.connectionState ===
                         'connected'
@@ -2692,11 +2485,9 @@
 
                 if (
                     pc.connectionState ===
-                        'disconnected'
-                    ||
+                        'disconnected' ||
                     pc.connectionState ===
-                        'failed'
-                    ||
+                        'failed' ||
                     pc.connectionState ===
                         'closed'
                 ) {
