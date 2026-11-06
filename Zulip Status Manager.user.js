@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zulip Status Manager
 // @namespace    zulip-status-manager
-// @version      3.12.0
+// @version      3.12.1
 // @description  Automatically manages Zulip status based on WebRTC audio meetings, phone calls and custom status presets, with optional system-wide DND coupling.
 //
 // @match        *://*/*
@@ -121,12 +121,6 @@
 
     // ============================================================
     // ZULIP DEFAULT STATUS PRESETS
-    //
-    // These are not shown as Tampermonkey status commands.
-    // They are only available as DND coupling targets.
-    //
-    // Both English and German status texts are accepted because
-    // Zulip localizes the preset text in the user interface.
     // ============================================================
 
     const DEFAULT_ZULIP_STATUSES = [
@@ -238,7 +232,7 @@
 
 
     // ============================================================
-    // STORAGE KEYS
+    // STORAGE
     // ============================================================
 
     const STORAGE = {
@@ -364,16 +358,6 @@
     }
 
 
-    function getDndStatusTargetById(id) {
-        return (
-            DND_STATUS_TARGETS.find(
-                status =>
-                    status.id === id
-            ) || null
-        );
-    }
-
-
     function getPhonePreset() {
         return getCustomStatusById(
             'phone'
@@ -426,13 +410,10 @@
                 ''
             ).trim();
 
-        const texts =
+        return (
             getStatusTexts(
                 target
-            );
-
-        return (
-            texts.includes(
+            ).includes(
                 currentText
             )
             &&
@@ -814,19 +795,43 @@
     // ============================================================
 
     async function enableDnd() {
-        await helperRequest(
-            'POST',
-            '/dnd/on'
-        );
+        const alreadyEnabled =
+            GM_getValue(
+                STORAGE.DND_ENABLED_BY_SCRIPT,
+                false
+            );
 
+        if (alreadyEnabled) {
+            return;
+        }
+
+        /*
+         * Set the marker before the HTTP request so that a
+         * concurrent status-sync cycle cannot send another
+         * /dnd/on while this request is still running.
+         */
         GM_setValue(
             STORAGE.DND_ENABLED_BY_SCRIPT,
             true
         );
 
-        log(
-            'DND aktiviert: GNOME + Zulip Sounds.'
-        );
+        try {
+            await helperRequest(
+                'POST',
+                '/dnd/on'
+            );
+
+            log(
+                'DND aktiviert: GNOME + Zulip Sounds.'
+            );
+
+        } catch (err) {
+            GM_deleteValue(
+                STORAGE.DND_ENABLED_BY_SCRIPT
+            );
+
+            throw err;
+        }
     }
 
 
@@ -841,18 +846,36 @@
             return;
         }
 
-        await helperRequest(
-            'POST',
-            '/dnd/off'
-        );
-
+        /*
+         * Clear before requesting /dnd/off. This avoids another
+         * asynchronous status check seeing stale state.
+         */
         GM_deleteValue(
             STORAGE.DND_ENABLED_BY_SCRIPT
         );
 
-        log(
-            'DND deaktiviert: vorherige Einstellungen wiederhergestellt.'
-        );
+        try {
+            await helperRequest(
+                'POST',
+                '/dnd/off'
+            );
+
+            log(
+                'DND deaktiviert: vorherige Einstellungen wiederhergestellt.'
+            );
+
+        } catch (err) {
+            /*
+             * The helper could not restore the state, so retain
+             * our marker and allow a later retry.
+             */
+            GM_setValue(
+                STORAGE.DND_ENABLED_BY_SCRIPT,
+                true
+            );
+
+            throw err;
+        }
     }
 
 
@@ -1203,6 +1226,7 @@
             !status.reaction_type
         ) {
             await clearZulipStatus();
+
             return;
         }
 
@@ -1223,7 +1247,7 @@
 
 
     // ============================================================
-    // TAB ID
+    // TAB / LEADER LEASE
     // ============================================================
 
     const TAB_ID =
@@ -1238,10 +1262,6 @@
 
             : `${Date.now()}-${Math.random()}`;
 
-
-    // ============================================================
-    // GENERIC LEADER LEASE
-    // ============================================================
 
     function claimLeader(
         storageKey,
@@ -1341,28 +1361,88 @@
         const current =
             await getCurrentZulipStatus();
 
-        GM_setValue(
-            STORAGE.PHONE_PREVIOUS_STATUS,
-            current
-        );
+        const currentIsPhone =
+            current.status_text ===
+                phoneStatus.text
+            &&
+            current.emoji_name ===
+                phoneStatus.emojiName;
 
-        await updateZulipStatus(
-            phoneStatus.text,
-            phoneStatus.emojiName
-        );
 
-        await applyDndForStatus(
-            phoneStatus
-        );
+        /*
+         * Never store Telefon itself as the restore target.
+         *
+         * This prevents a stale Telefon status from poisoning the
+         * next phone-call backup.
+         */
+        if (!currentIsPhone) {
+            GM_setValue(
+                STORAGE.PHONE_PREVIOUS_STATUS,
+                current
+            );
 
+            log(
+                'Telefonat startet -> Restore-Ziel gespeichert:',
+                current
+            );
+
+        } else {
+            const existingPrevious =
+                GM_getValue(
+                    STORAGE.PHONE_PREVIOUS_STATUS,
+                    null
+                );
+
+            if (
+                existingPrevious ===
+                    null
+            ) {
+                GM_setValue(
+                    STORAGE.PHONE_PREVIOUS_STATUS,
+                    emptyStatus()
+                );
+            }
+
+            warn(
+                'Telefon war bereits aktiver Zulip-Status; ' +
+                'Telefon selbst wird nicht als Restore-Ziel gespeichert.'
+            );
+        }
+
+
+        /*
+         * Mark the phone layer active before external API calls.
+         *
+         * Otherwise the next 1-second poll may enter this function
+         * again while the Zulip/DND requests are still running.
+         */
         GM_setValue(
             STORAGE.PHONE_STATUS_ACTIVE,
             true
         );
 
-        log(
-            'Telefonat erkannt -> Telefon-Status gesetzt.'
-        );
+
+        try {
+            await updateZulipStatus(
+                phoneStatus.text,
+                phoneStatus.emojiName
+            );
+
+            await applyDndForStatus(
+                phoneStatus
+            );
+
+            log(
+                'Telefonat erkannt -> Telefon-Status gesetzt.'
+            );
+
+        } catch (err) {
+            GM_deleteValue(
+                STORAGE.PHONE_STATUS_ACTIVE
+            );
+
+            throw err;
+        }
     }
 
 
@@ -1382,28 +1462,66 @@
                 null
             );
 
-        if (
-            previous !==
-                null
-        ) {
-            await restoreStatusObject(
-                previous
-            );
-        }
-
-        GM_deleteValue(
-            STORAGE.PHONE_PREVIOUS_STATUS
+        log(
+            'Telefonat beendet -> Restore-Ziel:',
+            previous
         );
 
+
+        /*
+         * Clear the active flag first.
+         *
+         * This prevents another polling iteration from starting the
+         * restore a second time while the Zulip API request is still
+         * running.
+         */
         GM_deleteValue(
             STORAGE.PHONE_STATUS_ACTIVE
         );
 
-        await restoreUnderlyingDnd();
 
-        log(
-            'Telefonat beendet -> vorheriger Status wiederhergestellt.'
-        );
+        try {
+            if (
+                previous !==
+                    null
+            ) {
+                await restoreStatusObject(
+                    previous
+                );
+
+                log(
+                    'Telefonat beendet -> vorheriger Zulip-Status wiederhergestellt.'
+                );
+
+            } else {
+                warn(
+                    'Telefonat beendet, aber kein vorheriger Zulip-Status gespeichert.'
+                );
+            }
+
+        } finally {
+            /*
+             * Never leave stale phone-layer data behind.
+             */
+            GM_deleteValue(
+                STORAGE.PHONE_PREVIOUS_STATUS
+            );
+
+            try {
+                await restoreUnderlyingDnd();
+
+            } catch (err) {
+                warn(
+                    'DND konnte nach Telefonat nicht direkt wiederhergestellt werden:',
+                    err
+                );
+            }
+
+            /*
+             * Re-check the status actually visible in Zulip.
+             */
+            syncDndWithCurrentZulipStatus();
+        }
     }
 
 
@@ -1449,7 +1567,12 @@
                 talking &&
                 !phoneActive
             ) {
+                log(
+                    'Helper meldet talking -> Telefon-Layer wird aktiviert.'
+                );
+
                 await phoneCallStarted();
+
                 return;
             }
 
@@ -1457,6 +1580,10 @@
                 !talking &&
                 phoneActive
             ) {
+                log(
+                    'Helper meldet idle -> Telefon-Layer wird beendet.'
+                );
+
                 await phoneCallEnded();
             }
 
@@ -1482,10 +1609,7 @@
 
 
     // ============================================================
-    // ZULIP STATUS -> DND SYNCHRONIZATION
-    //
-    // This catches statuses changed directly in Zulip, including
-    // Zulip's built-in status presets.
+    // ZULIP STATUS -> DND SYNC
     // ============================================================
 
     let statusSyncRunning =
@@ -1560,7 +1684,7 @@
                         null
                 ) {
                     log(
-                        'Kein DND-gekoppelter Zulip-Status mehr erkannt.'
+                        'Kein DND-Zielstatus mehr erkannt.'
                     );
                 }
 
@@ -1614,6 +1738,10 @@
         }
     }
 
+
+    // ============================================================
+    // LEADER CLEANUP / POLLING
+    // ============================================================
 
     addEventListener(
         'pagehide',
@@ -1907,7 +2035,7 @@
 
 
     // ============================================================
-    // DND LINK CONFIGURATION
+    // DND LINK CONFIG
     // ============================================================
 
     function configureDndStatusLinks() {
@@ -2166,10 +2294,6 @@
         );
 
 
-        /*
-         * Apply the new configuration immediately to the
-         * currently visible Zulip status.
-         */
         syncDndWithCurrentZulipStatus();
     }
 
@@ -2404,6 +2528,29 @@
     }
 
 
+    function resetPhoneState() {
+        GM_deleteValue(
+            STORAGE.PHONE_PREVIOUS_STATUS
+        );
+
+        GM_deleteValue(
+            STORAGE.PHONE_STATUS_ACTIVE
+        );
+
+        GM_deleteValue(
+            STORAGE.PHONE_POLL_LEADER
+        );
+
+        alert(
+            'Telefon-State wurde zurückgesetzt.'
+        );
+
+        log(
+            'Telefon-State manuell zurückgesetzt.'
+        );
+    }
+
+
     // ============================================================
     // MANUAL RESTORE
     // ============================================================
@@ -2443,11 +2590,6 @@
                     getMeetingStatusEmoji()
                 );
 
-                /*
-                 * DND synchronization will decide whether
-                 * the configured meeting status itself is
-                 * linked to DND.
-                 */
                 await disableDnd();
 
                 GM_deleteValue(
@@ -2566,6 +2708,12 @@
 
 
     GM_registerMenuCommand(
+        '🧹 Telefon-State zurücksetzen',
+        resetPhoneState
+    );
+
+
+    GM_registerMenuCommand(
         '🧪 Helper testen',
         testHelper
     );
@@ -2636,11 +2784,10 @@
 
 
     /*
-     * Phone polling, DND status synchronization and menus remain
-     * active on all pages.
+     * Phone polling, DND synchronization and menus remain
+     * active everywhere.
      *
-     * Only WebRTC interception is limited to configured meeting
-     * hosts.
+     * Only WebRTC interception is limited to meeting hosts.
      */
     if (
         !currentPageIsMeetingHost()
@@ -2716,12 +2863,6 @@
                 );
 
 
-            /*
-             * Phone call is the top-most layer.
-             *
-             * If a meeting starts during a call, keep Telefon
-             * visible and make Meeting the new restore target.
-             */
             if (phoneActive) {
                 const underlying =
                     GM_getValue(
@@ -2771,13 +2912,6 @@
             );
 
 
-            /*
-             * Historically meeting start disabled DND here.
-             *
-             * Keep that immediate behavior, then let the global
-             * status synchronizer re-enable DND if the configured
-             * meeting status is explicitly linked to DND.
-             */
             await disableDnd();
 
 
@@ -2850,13 +2984,6 @@
                 );
 
 
-            /*
-             * Phone is the top-most layer.
-             *
-             * If a meeting ends while a call is still active,
-             * keep Telefon visible. Only change the status that
-             * should become visible when the phone call ends.
-             */
             if (phoneActive) {
                 if (customActive) {
                     const customId =
@@ -2937,17 +3064,6 @@
             }
 
 
-            /*
-             * A custom status can exist in two different ways:
-             *
-             * 1. It was already active before the meeting.
-             *    Meeting is still visible and the custom status
-             *    must actually be restored.
-             *
-             * 2. It was selected while the meeting was running.
-             *    Then the custom status is already visible and
-             *    only its restore target must be rebased.
-             */
             if (customActive) {
                 const current =
                     await getCurrentZulipStatus();
@@ -3041,11 +3157,6 @@
                 }
 
 
-                /*
-                 * Status was changed externally/manual in Zulip.
-                 * Respect that status and clear stale internal
-                 * custom state.
-                 */
                 GM_deleteValue(
                     STORAGE.PREVIOUS_STATUS
                 );
