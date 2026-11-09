@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zulip Status Manager
 // @namespace    zulip-status-manager
-// @version      3.13.2
+// @version      3.13.3
 // @description  Automatically manages Zulip status based on meetings, phone calls, AFK activity and custom presets, with optional DND coupling.
 // @match        *://*/*
 // @run-at       document-start
@@ -38,7 +38,6 @@
     const STATUS_SYNC_INTERVAL_MS = 5000;
     const STATUS_SYNC_LEADER_LEASE_MS = 10000;
 
-    // AFK configuration
     const AFK_AUTO_ENABLED = true;
     const AFK_IDLE_MINUTES = 5;
     const AFK_RETURN_GRACE_SECONDS = 10;
@@ -969,20 +968,37 @@
             statusText
         );
 
-        parameters.set(
-            'emoji_name',
-            emojiName
-        );
+        /*
+         * Important:
+         *
+         * Zulip rejects an empty reaction_type with:
+         *
+         * HTTP 400:
+         * "Ungültiger Emoji-Typ."
+         *
+         * Therefore emoji-related parameters are only sent
+         * when they actually contain values.
+         */
+        if (emojiName) {
+            parameters.set(
+                'emoji_name',
+                emojiName
+            );
 
-        parameters.set(
-            'emoji_code',
-            emojiCode
-        );
+            if (emojiCode) {
+                parameters.set(
+                    'emoji_code',
+                    emojiCode
+                );
+            }
 
-        parameters.set(
-            'reaction_type',
-            reactionType
-        );
+            if (reactionType) {
+                parameters.set(
+                    'reaction_type',
+                    reactionType
+                );
+            }
+        }
 
         await zulipRequest({
             method:
@@ -998,9 +1014,6 @@
 
     async function clearZulipStatus() {
         await updateZulipStatus(
-            '',
-            '',
-            '',
             ''
         );
     }
@@ -1171,13 +1184,6 @@
 
     // ============================================================
     // AFK LAYER
-    // Priority:
-    //
-    // Phone
-    // Meeting
-    // Lunch
-    // AFK
-    // Normal/custom
     // ============================================================
 
     let afkPollRunning =
@@ -1241,13 +1247,6 @@
             )
         );
 
-        /*
-         * Automatically triggered AFK has already crossed
-         * the idle threshold.
-         *
-         * Manually selected AFK is armed only after the
-         * user has actually been idle once.
-         */
         GM_setValue(
             STORAGE.AFK_ARMED,
             Boolean(
@@ -1309,10 +1308,6 @@
         );
 
         try {
-            /*
-             * Respect an external/manual status change
-             * while AFK was active.
-             */
             if (
                 afk &&
                 !statusMatchesTarget(
@@ -1413,10 +1408,6 @@
                 return;
             }
 
-            /*
-             * Higher-priority layers suppress the AFK
-             * return state machine as well.
-             */
             if (
                 isAfkSuppressed()
             ) {
@@ -1437,10 +1428,6 @@
                 idleMs >=
                     AFK_IDLE_THRESHOLD_MS
             ) {
-                /*
-                 * Manual AFK becomes eligible for automatic
-                 * restoration after a real idle period.
-                 */
                 if (!armed) {
                     GM_setValue(
                         STORAGE.AFK_ARMED,
