@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zulip Status Manager
 // @namespace    zulip-status-manager
-// @version      3.13.3
+// @version      3.13.4
 // @description  Automatically manages Zulip status based on meetings, phone calls, AFK activity and custom presets, with optional DND coupling.
 // @match        *://*/*
 // @run-at       document-start
@@ -23,8 +23,10 @@
     // ============================================================
 
     const SCRIPT_PREFIX = '[Zulip Status Manager]';
+
     const DEFAULT_MEETING_STATUS_TEXT = 'In einem Meeting';
     const DEFAULT_MEETING_STATUS_EMOJI = 'calendar';
+
     const DND_HELPER_URL = 'http://127.0.0.1:8765';
 
     const POLL_INTERVAL_MS = 2000;
@@ -60,48 +62,64 @@
             id: 'incident',
             text: 'Ich drehe gerade durch',
             emojiName: 'donkey',
+            emojiCode: '1facf',
+            reactionType: 'unicode_emoji',
             label: '🫏 Ich drehe gerade durch'
         },
         {
             id: 'dnd',
             text: 'DND',
             emojiName: 'no_phones',
+            emojiCode: '1f4f5',
+            reactionType: 'unicode_emoji',
             label: '📵 DND'
         },
         {
             id: 'hyperfocus',
             text: 'Fokussiert',
             emojiName: 'brain',
+            emojiCode: '1f9e0',
+            reactionType: 'unicode_emoji',
             label: '🧠 Fokussiert'
         },
         {
             id: 'phone',
             text: 'Telefon',
             emojiName: 'home_phone',
+            emojiCode: '1f4de',
+            reactionType: 'unicode_emoji',
             label: '📞 Telefon'
         },
         {
             id: 'afk',
             text: 'AFK',
             emojiName: 'walking',
+            emojiCode: '1f6b6',
+            reactionType: 'unicode_emoji',
             label: '🚶 AFK'
         },
         {
             id: 'lunch',
             text: 'Mittagspause',
             emojiName: 'fork_and_knife_with_plate',
+            emojiCode: '1f37d',
+            reactionType: 'unicode_emoji',
             label: '🍽️ Mittagspause'
         },
         {
             id: '4tw_free',
             text: '4TW-Frei',
             emojiName: 'palm_tree',
+            emojiCode: '1f334',
+            reactionType: 'unicode_emoji',
             label: '🌴 4TW-Frei'
         },
         {
             id: 'offwork',
             text: 'Feierabend',
             emojiName: 'no_entry',
+            emojiCode: '26d4',
+            reactionType: 'unicode_emoji',
             label: '🚫 Feierabend'
         }
     ];
@@ -347,6 +365,24 @@
             )
             || null
         );
+    }
+
+    function presetToStatusObject(
+        preset
+    ) {
+        return {
+            status_text:
+                preset.text || '',
+
+            emoji_name:
+                preset.emojiName || '',
+
+            emoji_code:
+                preset.emojiCode || '',
+
+            reaction_type:
+                preset.reactionType || ''
+        };
     }
 
 
@@ -969,15 +1005,11 @@
         );
 
         /*
-         * Important:
+         * When setting an emoji, send the complete emoji tuple.
          *
-         * Zulip rejects an empty reaction_type with:
-         *
-         * HTTP 400:
-         * "Ungültiger Emoji-Typ."
-         *
-         * Therefore emoji-related parameters are only sent
-         * when they actually contain values.
+         * Sending only emoji_name can leave emoji_code and
+         * reaction_type from the previous status unchanged,
+         * producing an inconsistent combination.
          */
         if (emojiName) {
             parameters.set(
@@ -1010,6 +1042,17 @@
             data:
                 parameters.toString()
         });
+    }
+
+    async function updateZulipStatusFromPreset(
+        preset
+    ) {
+        await updateZulipStatus(
+            preset.text || '',
+            preset.emojiName || '',
+            preset.emojiCode || '',
+            preset.reactionType || ''
+        );
     }
 
     async function clearZulipStatus() {
@@ -1258,9 +1301,8 @@
             STORAGE.AFK_RETURN_STARTED_AT
         );
 
-        await updateZulipStatus(
-            afk.text,
-            afk.emojiName
+        await updateZulipStatusFromPreset(
+            afk
         );
 
         await applyDndForStatus(
@@ -1563,9 +1605,8 @@
         );
 
         try {
-            await updateZulipStatus(
-                phone.text,
-                phone.emojiName
+            await updateZulipStatusFromPreset(
+                phone
             );
 
             await applyDndForStatus(
@@ -1825,9 +1866,8 @@
 
             await backupCurrentCustomStatus();
 
-            await updateZulipStatus(
-                status.text,
-                status.emojiName
+            await updateZulipStatusFromPreset(
+                status
             );
 
             GM_setValue(
@@ -2815,9 +2855,8 @@
                 const afk =
                     getAfkPreset();
 
-                await updateZulipStatus(
-                    afk.text,
-                    afk.emojiName
+                await updateZulipStatusFromPreset(
+                    afk
                 );
 
                 GM_deleteValue(
