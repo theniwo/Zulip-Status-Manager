@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Zulip Status Manager
 // @namespace    zulip-status-manager
-// @version      3.13.4
+// @version      3.13.5
 // @description  Automatically manages Zulip status based on meetings, phone calls, AFK activity and custom presets, with optional DND coupling.
 // @updateURL    https://raw.githubusercontent.com/theniwo/Zulip-Status-Manager/main/Zulip%20Status%20Manager.user.js
 // @downloadURL  https://raw.githubusercontent.com/theniwo/Zulip-Status-Manager/main/Zulip%20Status%20Manager.user.js
