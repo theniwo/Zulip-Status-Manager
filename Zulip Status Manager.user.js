@@ -14,7 +14,7 @@
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_xmlhttpRequest
-// @connect
+// @connect      *
 
 // ==/UserScript==
 
